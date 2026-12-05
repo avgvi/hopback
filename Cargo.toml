@@ -1,6 +1,6 @@
 [package]
 name = "hopback"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 default-run = "hopback"
 description = "Find, resume and fork coding-agent sessions across Claude Code, Codex and more"
