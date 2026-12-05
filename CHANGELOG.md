@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The npm package is `hopback-tui`. The commands it installs are still
   `hopback` and `hb`.
+- Resuming or forking prints `hopback: starting <agent> in <folder>...` to
+  stderr when it is a terminal, so a slow-loading session no longer shows a
+  silent prompt.
 
 ## [0.2.0] - 2026-11-13
 
