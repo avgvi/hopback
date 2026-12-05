@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
@@ -116,6 +117,11 @@ pub fn exec_in_dir(argv: &[String], dir: &str) -> Result<std::convert::Infallibl
         }
     }
 
+    // Some agents draw nothing while a long session loads; say what is coming.
+    if std::io::stderr().is_terminal() {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        eprintln!("hopback: starting {program} in {}...", cwd.display());
+    }
     do_exec(program, rest)
 }
 
