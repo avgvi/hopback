@@ -176,13 +176,14 @@ pub struct ForkOutput {
     /// `translated` or `native`.
     pub mode: &'static str,
     pub dry_run: bool,
-    /// True when the new session's files exist now. A native fork is created
+    /// True when the new session exists now. Most native forks are created
     /// by the agent when `launch_command` runs, so it is false there.
     pub created: bool,
     /// The new session, or `null` when its id is only known once the agent
     /// has created it.
     pub session: Option<SessionOutput>,
     /// The argv that opens the fork, to be run in the session's directory.
+    /// Empty when the fork has to be made first and this is a dry run.
     pub launch_command: Vec<String>,
     pub warnings: Vec<String>,
 }

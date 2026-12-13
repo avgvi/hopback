@@ -65,6 +65,18 @@ pub trait Adapter: Send + Sync {
         None
     }
 
+    /// For an agent that cannot fork as it starts: the command that makes the
+    /// fork without opening it. `create_fork` runs it; the new session is then
+    /// opened with `resume_command`. `None` when `fork_command` does the fork.
+    fn fork_request(&self, _seed: &Session) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Runs `fork_request` and returns the session it made.
+    fn create_fork(&self, _seed: &Session) -> Result<Session> {
+        anyhow::bail!("{} forks when it starts", self.id().as_str())
+    }
+
     fn find_incremental(
         &self,
         known: &KnownSessions,

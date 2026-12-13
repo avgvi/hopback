@@ -100,6 +100,19 @@ pub fn fork_argv(
         .ok_or_else(|| anyhow!("{} has no native fork", session.agent.as_str()))
 }
 
+/// The command that makes a fork of `session` before anything is opened, for
+/// an agent that cannot fork as it starts. `fork_argv` is not used then.
+pub fn fork_request(session: &Session) -> Option<Vec<String>> {
+    adapter_for(session)?.fork_request(session)
+}
+
+/// Runs `fork_request` and returns the new session, to be opened with `resume`.
+pub fn create_fork(session: &Session) -> Result<Session> {
+    adapter_for(session)
+        .ok_or_else(|| anyhow!("no adapter registered for agent {}", session.agent.as_str()))?
+        .create_fork(session)
+}
+
 pub fn fork(session: &Session, name: Option<&str>, yolo: bool) -> Result<std::convert::Infallible> {
     let argv = fork_argv(session, None, name, yolo)?;
     exec_in_dir(&argv, &session.directory)
