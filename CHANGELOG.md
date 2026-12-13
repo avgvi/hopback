@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example with pasted text, they acted on the row selected before the search.
 - A pinned session stays at the top of the list when it is older than the
   newest 200 sessions. It was cut from the list before pins were moved up.
+- A native Codex fork keeps `--dangerously-bypass-approvals-and-sandbox` when
+  the session, `--yolo` or the stored setting asks for it. Resuming did, and
+  forking dropped it.
 
 ## [0.2.1] - 2026-12-05
 

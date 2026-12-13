@@ -333,7 +333,7 @@ fn native_fork_json_dry_run_describes_a_claude_fork_without_creating_it() {
 #[test]
 fn native_fork_json_for_codex_has_a_command_but_no_session_yet() {
     let sb = sandbox();
-    let v = sb.json(&["fork", "--json", "--dry-run", "--yolo", "codex:x2"]);
+    let v = sb.json(&["fork", "--json", "--dry-run", "codex:x2"]);
     assert_eq!(v["mode"], "native");
     assert!(v["session"].is_null(), "Codex picks the new id itself");
     assert_eq!(
@@ -341,6 +341,21 @@ fn native_fork_json_for_codex_has_a_command_but_no_session_yet() {
         serde_json::json!(["codex", "fork", "x2"])
     );
     assert_eq!(v["created"], false);
+}
+
+#[test]
+fn a_codex_fork_keeps_the_skip_permissions_flag() {
+    let sb = sandbox();
+    let v = sb.json(&["fork", "--json", "--dry-run", "--yolo", "codex:x2"]);
+    assert_eq!(
+        v["launch_command"],
+        serde_json::json!([
+            "codex",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "fork",
+            "x2"
+        ])
+    );
 }
 
 #[test]
