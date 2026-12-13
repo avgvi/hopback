@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A search that starts with a non-ASCII letter no longer crashes. Matching a
   word stepped one byte at a time, which broke inside letters such as `т` or
   `é`.
+- Enter, and the pin, hide and fork keys, pressed right after typing now act
+  on the session the search found. Within 50 ms of the last letter, for
+  example with pasted text, they acted on the row selected before the search.
 
 ## [0.2.1] - 2026-12-05
 
