@@ -6,8 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-use anyhow::Result;
+use anyhow::{anyhow, bail, Result};
 use rusqlite::{params_from_iter, Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
@@ -549,26 +550,133 @@ impl Adapter for OpenCodeAdapter {
         cmd
     }
 
+    /// OpenCode 1.x (1.2 and later) forks as its TUI starts, with `--fork`.
+    /// OpenCode 2 has no such flag: see `fork_request`.
     fn fork_command(
         &self,
         seed: &Session,
         _new_id: Option<&str>,
-        name: Option<&str>,
+        _name: Option<&str>,
         _yolo: bool,
     ) -> Option<Vec<String>> {
-        let mut cmd = vec![
-            "opencode".to_string(),
-            "run".to_string(),
-            "--session".to_string(),
-            seed.id.clone(),
-            "--fork".to_string(),
-        ];
-        if let Some(n) = name {
-            cmd.push("--title".to_string());
-            cmd.push(n.to_string());
-        }
+        let mut cmd = self.resume_command(seed, false);
+        cmd.push("--fork".to_string());
         Some(cmd)
     }
+
+    /// OpenCode 2 forks through its server: `opencode api session.fork` copies
+    /// the whole session and prints the new one as JSON. Its TUI has no fork
+    /// flag, and `run --fork` needs a prompt and answers it without the TUI.
+    fn fork_request(&self, seed: &Session) -> Option<Vec<String>> {
+        if !self.has_opencode_2_sessions() {
+            return None;
+        }
+        Some(
+            [
+                "opencode",
+                "api",
+                "session.fork",
+                "--param",
+                &format!("sessionID={}", seed.id),
+                "--data",
+                "{}",
+            ]
+            .map(String::from)
+            .to_vec(),
+        )
+    }
+
+    fn create_fork(&self, seed: &Session) -> Result<Session> {
+        let argv = self
+            .fork_request(seed)
+            .ok_or_else(|| anyhow!("OpenCode 1.x forks when it starts"))?;
+        let output = Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| anyhow!("could not run {}: {e}", argv[0]))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!(
+                "OpenCode did not fork {}: {}",
+                seed.id,
+                fork_failure(&stdout, &stderr)
+            );
+        }
+        forked_session(&stdout, seed)
+    }
+}
+
+impl OpenCodeAdapter {
+    /// True when the database has OpenCode 2's tables, so OpenCode 2 is what
+    /// runs here. Also true when the database cannot be read.
+    fn has_opencode_2_sessions(&self) -> bool {
+        let layout = Connection::open_with_flags(
+            &self.db_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()
+        .and_then(|conn| DbLayout::detect(&conn));
+        layout != Some(DbLayout::V1)
+    }
+}
+
+/// Reads what `opencode api session.fork` printed: `{"data": {"id": …,
+/// "title": …, "location": {"directory": …}}}`. The fork has the seed's
+/// conversation, so the rest is taken from the seed.
+fn forked_session(stdout: &str, seed: &Session) -> Result<Session> {
+    let reply: Value = serde_json::from_str(stdout.trim())
+        .map_err(|_| anyhow!("OpenCode's answer to the fork of {} was not JSON", seed.id))?;
+    let made = reply.get("data").unwrap_or(&reply);
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+    };
+    let id = text(made.get("id"))
+        .ok_or_else(|| anyhow!("OpenCode's answer to the fork of {} has no id", seed.id))?;
+    let title = text(made.get("title"))
+        .map(|title| truncate_title(&title, TITLE_MAX, false))
+        .unwrap_or_else(|| seed.title.clone());
+    let directory = text(made.pointer("/location/directory"))
+        .or_else(|| text(made.get("directory")))
+        .unwrap_or_else(|| seed.directory.clone());
+    let timestamp = made
+        .pointer("/time/created")
+        .and_then(Value::as_i64)
+        .map(ms_to_secs)
+        .unwrap_or(seed.timestamp);
+    Ok(Session {
+        id,
+        title,
+        directory,
+        timestamp,
+        ..seed.clone()
+    })
+}
+
+/// The reason in a failed `opencode api` call: the `message` of the JSON error
+/// on stdout when there is one, else the last line it printed.
+fn fork_failure(stdout: &str, stderr: &str) -> String {
+    let message = stdout.lines().find_map(|line| {
+        serde_json::from_str::<Value>(line)
+            .ok()?
+            .get("message")?
+            .as_str()
+            .map(String::from)
+    });
+    message
+        .or_else(|| {
+            stderr
+                .lines()
+                .chain(stdout.lines())
+                .map(str::trim)
+                .rfind(|line| !line.is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| "it gave no reason".to_string())
 }
 
 #[cfg(test)]
@@ -662,41 +770,111 @@ mod tests {
         assert_eq!(ms_to_secs(1776562587506), 1776562587);
     }
 
-    #[test]
-    fn resume_and_fork_commands() {
-        let a = OpenCodeAdapter::with_db_path(PathBuf::from("/nope.db"));
-        let s = Session {
+    fn seed() -> Session {
+        Session {
             id: "ses_1".into(),
             agent: AgentId::OpenCode,
             title: "t".into(),
             directory: "/work/proj".into(),
-            timestamp: 0,
-            content: String::new(),
+            timestamp: 100,
+            content: "» hello".into(),
             message_count: 1,
-            mtime: 0,
+            mtime: 7,
             yolo: false,
-            source_path: None,
-        };
+            source_path: Some("/data/opencode.db".into()),
+        }
+    }
+
+    fn adapter_on(schema: &str) -> (tempfile::TempDir, OpenCodeAdapter) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("opencode.db");
+        Connection::open(&db_path)
+            .unwrap()
+            .execute_batch(schema)
+            .unwrap();
+        (dir, OpenCodeAdapter::with_db_path(db_path))
+    }
+
+    #[test]
+    fn resume_command_names_the_folder_and_the_session() {
+        let a = OpenCodeAdapter::with_db_path(PathBuf::from("/nope.db"));
         assert_eq!(
-            a.resume_command(&s, false),
+            a.resume_command(&seed(), false),
             vec!["opencode", "/work/proj", "--session", "ses_1"]
         );
         assert!(a.supports_fork());
+    }
+
+    #[test]
+    fn opencode_1_forks_as_its_tui_starts() {
+        let (_dir, a) = adapter_on("CREATE TABLE session (id TEXT PRIMARY KEY);");
+        assert_eq!(a.fork_request(&seed()), None);
         assert_eq!(
-            a.fork_command(&s, None, None, false).unwrap(),
-            vec!["opencode", "run", "--session", "ses_1", "--fork"]
+            a.fork_command(&seed(), None, None, false).unwrap(),
+            vec!["opencode", "/work/proj", "--session", "ses_1", "--fork"]
         );
+    }
+
+    #[test]
+    fn opencode_2_is_asked_for_the_fork_first() {
+        let request = [
+            "opencode",
+            "api",
+            "session.fork",
+            "--param",
+            "sessionID=ses_1",
+            "--data",
+            "{}",
+        ];
+        let (_dir, fresh) = adapter_on("CREATE TABLE session_v2 (id TEXT PRIMARY KEY);");
+        assert_eq!(fresh.fork_request(&seed()).unwrap(), request);
+
+        // A 1.x database that OpenCode 2 has opened keeps its old tables.
+        let (_dir, upgraded) = adapter_on(
+            "CREATE TABLE session (id TEXT PRIMARY KEY);
+             CREATE TABLE session_v2 (id TEXT PRIMARY KEY);",
+        );
+        assert_eq!(upgraded.fork_request(&seed()).unwrap(), request);
+    }
+
+    #[test]
+    fn the_fork_is_read_from_opencodes_answer() {
+        let reply = r#"{"data":{"id":"ses_2","fork":{"sessionID":"ses_1"},"agent":"build",
+            "time":{"created":1776554457825,"updated":1776554457825},
+            "title":"t (fork #1)","location":{"directory":"/work/other"}}}"#;
+        let fork = forked_session(reply, &seed()).unwrap();
+        assert_eq!(fork.id, "ses_2");
+        assert_eq!(fork.agent, AgentId::OpenCode);
+        assert_eq!(fork.title, "t (fork #1)");
+        assert_eq!(fork.directory, "/work/other");
+        assert_eq!(fork.timestamp, 1776554457);
+        assert_eq!(fork.content, "» hello");
+        assert_eq!(fork.message_count, 1);
+    }
+
+    #[test]
+    fn a_short_answer_falls_back_to_the_seed() {
+        let fork = forked_session(r#"{"data":{"id":"ses_2","title":""}}"#, &seed()).unwrap();
+        assert_eq!(fork.id, "ses_2");
+        assert_eq!(fork.title, "t");
+        assert_eq!(fork.directory, "/work/proj");
+        assert_eq!(fork.timestamp, 100);
+    }
+
+    #[test]
+    fn an_answer_without_an_id_is_an_error() {
+        assert!(forked_session("Starting background server...", &seed()).is_err());
+        assert!(forked_session(r#"{"data":{"title":"x"}}"#, &seed()).is_err());
+    }
+
+    #[test]
+    fn a_failed_fork_reports_opencodes_reason() {
+        let stdout = "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_1\",\"message\":\"Session not found: ses_1\"}\nHTTP 404 Not Found\n";
+        assert_eq!(fork_failure(stdout, ""), "Session not found: ses_1");
         assert_eq!(
-            a.fork_command(&s, None, Some("my branch"), false).unwrap(),
-            vec![
-                "opencode",
-                "run",
-                "--session",
-                "ses_1",
-                "--fork",
-                "--title",
-                "my branch"
-            ]
+            fork_failure("", "error: unknown command 'api'\n\n"),
+            "error: unknown command 'api'"
         );
+        assert_eq!(fork_failure("", ""), "it gave no reason");
     }
 }

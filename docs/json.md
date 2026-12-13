@@ -177,9 +177,9 @@ With `--json`, `fork` never starts an agent. It prints:
 |---|---|
 | `mode` | `translated` (hopback wrote a new session for another agent) or `native` (the agent forks its own session). |
 | `dry_run` | `--dry-run` was given: nothing was written or recorded. |
-| `created` | The new session's files exist now. True for a translated fork without `--dry-run`. Always false for a native fork, which the agent creates when `launch_command` runs. |
-| `session` | The new session, in the usual shape. `null` for a native fork whose agent picks the new id itself (Codex, OpenCode, Goose). For a native Claude Code fork hopback picks the id up front, so the session is described before it exists. |
-| `launch_command` | The argv that opens the fork, to be run in `session.directory` (or the source session's directory when `session` is `null`). For a translated fork it equals `session.resume_command`. |
+| `created` | The new session exists now. True for a translated fork without `--dry-run`, and for a native OpenCode 2 fork, which hopback asks OpenCode to make. False for the other native forks, which the agent creates when `launch_command` runs. |
+| `session` | The new session, in the usual shape. `null` for a native fork whose agent picks the new id as it starts (Codex, Goose, OpenCode 1.x), and for a dry run of an OpenCode 2 fork. For a native Claude Code fork hopback picks the id up front, so the session is described before it exists. |
+| `launch_command` | The argv that opens the fork, to be run in `session.directory` (or the source session's directory when `session` is `null`). For a translated fork and an OpenCode 2 fork it equals `session.resume_command`. Empty for a dry run of an OpenCode 2 fork, whose id is not known until OpenCode has made it. |
 | `warnings` | Notes from the translation, for example that the new session could not be added to Codex's own session list. |
 
 A translated fork holds the conversation as it was: no notice is added and

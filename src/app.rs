@@ -458,6 +458,23 @@ fn fork_by_id(session_id: &str, target_agent: Option<&str>, options: ForkCliOpti
         return native_fork_json(&session, &options, launch_yolo, policy);
     }
 
+    if let Some(request) = launcher::fork_request(&session) {
+        if options.dry_run {
+            println!("Would create a native fork with: {}", shell_join(&request));
+            return Ok(());
+        }
+        if options.no_launch {
+            let child = create_native_fork(&session)?;
+            println!("Created native fork: {} -> {}", session.key(), child.key());
+            println!(
+                "Resume: {}",
+                shell_join(&launcher::resume_argv(&child, launch_yolo)?)
+            );
+            return Ok(());
+        }
+        return open_native_fork(&session, launch_yolo);
+    }
+
     let argv = launcher::fork_argv(&session, None, None, launch_yolo)?;
     if options.dry_run || options.no_launch {
         println!(
@@ -468,20 +485,80 @@ fn fork_by_id(session_id: &str, target_agent: Option<&str>, options: ForkCliOpti
         return Ok(());
     }
 
-    record_native_fork_link(&session, None);
-    match launcher::fork(&session, None, launch_yolo)? {}
+    open_native_fork(&session, launch_yolo)
+}
+
+/// Hands the terminal to a native fork of `session`. Most agents fork as
+/// they start. One that cannot is asked for the fork first, and the new
+/// session is then resumed.
+fn open_native_fork(session: &Session, yolo: bool) -> Result<()> {
+    if launcher::fork_request(session).is_some() {
+        let child = create_native_fork(session)?;
+        match launcher::resume(&child, yolo)? {}
+    }
+    record_native_fork_link(session, None);
+    match launcher::fork(session, None, yolo)? {}
+}
+
+/// Asks the agent for a fork of `parent`, and records it in the index with
+/// its parent so it is listed as a fork at once.
+fn create_native_fork(parent: &Session) -> Result<Session> {
+    let child = launcher::create_fork(parent)?;
+    if let Ok(mut store) = open_store() {
+        let _ = store.upsert_sessions(std::slice::from_ref(&child));
+    }
+    record_native_fork_link(parent, Some(child.id.clone()));
+    Ok(child)
 }
 
 /// `fork --json` for a native fork. The agent creates the new session when
 /// the command runs, so nothing is launched here. For Claude Code the new id
 /// is chosen up front (`--session-id`), which lets the session be described
 /// before it exists; other agents pick their own id, and `session` is null.
+///
+/// An agent that cannot fork as it starts is asked for the fork here, so the
+/// session exists and `launch_command` resumes it. Its dry run asks for
+/// nothing and has neither a session nor a command.
 fn native_fork_json(
     parent: &Session,
     options: &ForkCliOptions,
     yolo: bool,
     policy: Option<PermissionPolicy>,
 ) -> Result<()> {
+    if launcher::fork_request(parent).is_some() {
+        let session = if options.dry_run {
+            None
+        } else {
+            let child = create_native_fork(parent)?;
+            let record = crate::store::sessions::SessionRecord {
+                original_title: child.title.clone(),
+                session: child,
+                pinned: false,
+                hidden: false,
+                forked_from: Some(parent.key()),
+            };
+            Some(crate::output::SessionOutput::new(
+                &record,
+                crate::output::ResumeContext {
+                    flag_yolo: options.yolo,
+                    policy,
+                },
+            ))
+        };
+        return crate::output::print_json(&crate::output::ForkOutput {
+            schema_version: crate::output::JSON_SCHEMA_VERSION,
+            mode: "native",
+            dry_run: options.dry_run,
+            created: session.is_some(),
+            launch_command: session
+                .as_ref()
+                .map(|s| s.resume_command.clone())
+                .unwrap_or_default(),
+            session,
+            warnings: Vec::new(),
+        });
+    }
+
     let new_id = (parent.agent == config::AgentId::Claude).then(crate::bridge::new_session_id);
     let argv = launcher::fork_argv(parent, new_id.as_deref(), None, yolo)?;
 
@@ -734,11 +811,7 @@ fn run_tui(
 
     match crate::tui::run(initial, query, filters, yolo, tui_store, index_spawn)? {
         Outcome::Resume { session, yolo } => resume_or_print(&session, yolo, print),
-        Outcome::Fork { session, yolo } => {
-            record_native_fork_link(&session, None);
-
-            match launcher::fork(&session, None, yolo)? {}
-        }
+        Outcome::Fork { session, yolo } => open_native_fork(&session, yolo),
         Outcome::TranslatedFork {
             session,
             target,

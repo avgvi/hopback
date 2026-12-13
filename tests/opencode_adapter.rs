@@ -680,20 +680,37 @@ fn resume_and_fork_commands_use_the_scanned_session() {
         vec!["opencode", "--session", "ses_untitled"]
     );
 
+    // An OpenCode 2 database: the fork is asked for, then resumed.
     assert!(adapter.supports_fork());
     assert_eq!(
-        adapter
-            .fork_command(untitled, None, Some("try again"), false)
-            .unwrap(),
+        adapter.fork_request(untitled).unwrap(),
         vec![
             "opencode",
-            "run",
-            "--session",
-            "ses_untitled",
-            "--fork",
-            "--title",
-            "try again"
+            "api",
+            "session.fork",
+            "--param",
+            "sessionID=ses_untitled",
+            "--data",
+            "{}"
         ]
+    );
+}
+
+#[test]
+fn an_opencode_1_database_forks_with_the_tui_flag() {
+    let (_tmp, path, conn) = new_db(V1_SCHEMA);
+    v1_session(&conn, "ses_old", None, "Old session", "/work/old");
+    drop(conn);
+    let adapter = OpenCodeAdapter::with_db_path(path);
+    let sessions = all_sessions(&adapter);
+    let session = by_id(&sessions, "ses_old");
+
+    assert_eq!(adapter.fork_request(session), None);
+    let mut expected = adapter.resume_command(session, false);
+    expected.push("--fork".to_string());
+    assert_eq!(
+        adapter.fork_command(session, None, None, false).unwrap(),
+        expected
     );
 }
 
