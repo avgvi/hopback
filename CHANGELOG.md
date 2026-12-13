@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A native Codex fork keeps `--dangerously-bypass-approvals-and-sandbox` when
   the session, `--yolo` or the stored setting asks for it. Resuming did, and
   forking dropped it.
+- A fork mark no longer lands on an unrelated session. A native fork that
+  made no session, because the agent could not start or was closed at once,
+  left a note that marked the next new session in that folder as its fork.
+  Now a failed launch leaves no note, a Claude Code fork is started with an
+  id hopback picks, and for the other agents only the first new session
+  within ten minutes of the launch can be the fork.
 
 ## [0.2.1] - 2026-12-05
 

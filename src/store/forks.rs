@@ -20,6 +20,11 @@ fn row_to_fork_link(row: &rusqlite::Row) -> rusqlite::Result<ForkLink> {
     })
 }
 
+/// How long after a native fork was launched a new session can still be
+/// taken for it. The agents that pick the fork's id themselves create it as
+/// they start, so the fork is the first session that follows closely.
+const PENDING_FORK_WINDOW_SECS: i64 = 600;
+
 impl Store {
     pub fn insert_fork_link(&self, link: &ForkLink) -> Result<i64> {
         self.conn.execute(
@@ -47,6 +52,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete_fork_link(&self, rowid: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM fork_links WHERE id = ?1", params![rowid])?;
+        Ok(())
+    }
+
     pub fn list_fork_links(&self) -> Result<Vec<ForkLink>> {
         let mut stmt = self
             .conn
@@ -55,7 +66,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Gives each native fork that was launched without a known id the
+    /// session it became: the first new session of that agent in that folder
+    /// within `PENDING_FORK_WINDOW_SECS` of the launch. A launch that is older
+    /// than that and still has no session made none, and is forgotten, so it
+    /// cannot be pinned on an unrelated session later.
     pub fn reconcile_fork_links(&self) -> Result<usize> {
+        self.reconcile_fork_links_at(crate::tui::format::now_unix_secs())
+    }
+
+    fn reconcile_fork_links_at(&self, now: i64) -> Result<usize> {
         let pending: Vec<(i64, String, String, String, i64)> = {
             let mut stmt = self.conn.prepare(
                 "SELECT id, parent_session_id, fork_agent, directory, created
@@ -83,16 +103,17 @@ impl Store {
                 .query_row(
                     "SELECT s.id FROM sessions s
                      WHERE s.agent = ?1 AND s.directory = ?2
-                       AND s.timestamp >= ?3 AND s.id != ?4
+                       AND s.timestamp >= ?3 AND s.timestamp <= ?3 + ?5
+                       AND s.id != ?4
                        AND NOT EXISTS (
                            SELECT 1 FROM fork_links f
                            WHERE f.fork_agent = s.agent
                              AND f.fork_session_id IS NOT NULL
                              AND f.fork_session_id = s.id
                        )
-                     ORDER BY s.timestamp DESC, s.id DESC
+                     ORDER BY s.timestamp, s.id
                      LIMIT 1",
-                    params![agent, dir, created, parent],
+                    params![agent, dir, created, parent, PENDING_FORK_WINDOW_SECS],
                     |r| r.get::<_, String>(0),
                 )
                 .optional()?;
@@ -100,6 +121,8 @@ impl Store {
             if let Some(new_id) = candidate {
                 self.set_fork_session_id(rowid, &new_id)?;
                 reconciled += 1;
+            } else if created + PENDING_FORK_WINDOW_SECS < now {
+                self.delete_fork_link(rowid)?;
             }
         }
         Ok(reconciled)
@@ -159,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_matches_newest_same_agent_dir_session() {
+    fn reconcile_matches_the_first_same_agent_dir_session_after_the_launch() {
         let mut s = Store::open_in_memory().unwrap();
 
         s.insert_fork_link(&native_link(AgentId::Codex, "parent-1", None, "/work", 100))
@@ -168,19 +191,21 @@ mod tests {
         s.upsert_sessions(&[
             sess("parent-1", AgentId::Codex, "/work", 50),
             sess("child-new", AgentId::Codex, "/work", 150),
-            sess("other", AgentId::Claude, "/work", 160),
+            sess("started-later", AgentId::Codex, "/work", 300),
+            sess("other-agent", AgentId::Claude, "/work", 110),
+            sess("other-folder", AgentId::Codex, "/elsewhere", 110),
         ])
         .unwrap();
 
-        let n = s.reconcile_fork_links().unwrap();
+        let n = s.reconcile_fork_links_at(400).unwrap();
         assert_eq!(n, 1);
         assert_eq!(
             s.list_fork_links().unwrap()[0].fork_session_id,
             Some("child-new".to_string()),
-            "reconcile picks the newest same-agent+dir session after the link, not the parent"
+            "the first session of that agent and folder after the launch, not the parent"
         );
 
-        assert_eq!(s.reconcile_fork_links().unwrap(), 0);
+        assert_eq!(s.reconcile_fork_links_at(400).unwrap(), 0);
     }
 
     #[test]
@@ -191,8 +216,69 @@ mod tests {
 
         s.upsert_sessions(&[sess("parent-1", AgentId::Codex, "/work", 50)])
             .unwrap();
-        assert_eq!(s.reconcile_fork_links().unwrap(), 0);
+        assert_eq!(s.reconcile_fork_links_at(100 + 30).unwrap(), 0);
         assert_eq!(s.list_fork_links().unwrap()[0].fork_session_id, None);
+    }
+
+    #[test]
+    fn a_launch_that_made_no_session_is_not_pinned_on_a_later_one() {
+        let mut s = Store::open_in_memory().unwrap();
+        let launched = 1_000;
+        s.insert_fork_link(&native_link(
+            AgentId::Codex,
+            "parent-1",
+            None,
+            "/work",
+            launched,
+        ))
+        .unwrap();
+        let unrelated = launched + PENDING_FORK_WINDOW_SECS + 1;
+        s.upsert_sessions(&[
+            sess("parent-1", AgentId::Codex, "/work", 50),
+            sess("unrelated", AgentId::Codex, "/work", unrelated),
+        ])
+        .unwrap();
+
+        assert_eq!(s.reconcile_fork_links_at(unrelated + 5).unwrap(), 0);
+        assert!(
+            s.list_fork_links().unwrap().is_empty(),
+            "the launch is forgotten once its window has passed"
+        );
+    }
+
+    #[test]
+    fn a_fork_is_still_found_when_the_index_is_read_long_after() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.insert_fork_link(&native_link(
+            AgentId::Codex,
+            "parent-1",
+            None,
+            "/work",
+            1_000,
+        ))
+        .unwrap();
+        s.upsert_sessions(&[sess("child", AgentId::Codex, "/work", 1_004)])
+            .unwrap();
+
+        assert_eq!(s.reconcile_fork_links_at(900_000).unwrap(), 1);
+        assert_eq!(
+            s.list_fork_links().unwrap()[0].fork_session_id,
+            Some("child".to_string())
+        );
+    }
+
+    #[test]
+    fn delete_fork_link_removes_only_that_link() {
+        let s = Store::open_in_memory().unwrap();
+        let gone = s
+            .insert_fork_link(&native_link(AgentId::Codex, "a", None, "/work", 1))
+            .unwrap();
+        s.insert_fork_link(&native_link(AgentId::Codex, "b", None, "/work", 2))
+            .unwrap();
+        s.delete_fork_link(gone).unwrap();
+        let left = s.list_fork_links().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].parent_session_id, "b");
     }
 
     #[test]
@@ -221,7 +307,7 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(s.reconcile_fork_links().unwrap(), 1);
+        assert_eq!(s.reconcile_fork_links_at(200).unwrap(), 1);
         assert!(s
             .list_fork_links()
             .unwrap()
@@ -246,7 +332,7 @@ mod tests {
         s.upsert_sessions(&[sess("child", AgentId::Codex, "/work", 150)])
             .unwrap();
 
-        assert_eq!(s.reconcile_fork_links().unwrap(), 0);
+        assert_eq!(s.reconcile_fork_links_at(200).unwrap(), 0);
         assert_eq!(s.list_fork_links().unwrap()[0].fork_session_id, None);
     }
 }

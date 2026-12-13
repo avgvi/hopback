@@ -496,8 +496,23 @@ fn open_native_fork(session: &Session, yolo: bool) -> Result<()> {
         let child = create_native_fork(session)?;
         match launcher::resume(&child, yolo)? {}
     }
-    record_native_fork_link(session, None);
-    match launcher::fork(session, None, yolo)? {}
+    let new_id = chosen_fork_id(session);
+    let link = record_native_fork_link(session, new_id.clone());
+    let failed = match launcher::fork(session, new_id.as_deref(), None, yolo) {
+        Ok(never) => match never {},
+        Err(e) => e,
+    };
+    // The agent did not start, so there is no fork for the link to describe.
+    if let (Some(rowid), Ok(store)) = (link, open_store()) {
+        let _ = store.delete_fork_link(rowid);
+    }
+    Err(failed)
+}
+
+/// The id of a native fork, where hopback can choose it: Claude Code takes
+/// it with `--session-id`. The other agents pick their own.
+fn chosen_fork_id(parent: &Session) -> Option<String> {
+    (parent.agent == config::AgentId::Claude).then(crate::bridge::new_session_id)
 }
 
 /// Asks the agent for a fork of `parent`, and records it in the index with
@@ -559,7 +574,7 @@ fn native_fork_json(
         });
     }
 
-    let new_id = (parent.agent == config::AgentId::Claude).then(crate::bridge::new_session_id);
+    let new_id = chosen_fork_id(parent);
     let argv = launcher::fork_argv(parent, new_id.as_deref(), None, yolo)?;
 
     let session = new_id.as_ref().map(|id| {
@@ -845,21 +860,24 @@ fn yolo_decided(decision: launcher::YoloDecision) -> bool {
     matches!(decision, launcher::YoloDecision::On)
 }
 
-fn record_native_fork_link(parent: &crate::model::Session, fork_session_id: Option<String>) {
+/// Remembers that `parent` was forked natively, and returns the link's row.
+/// Without an id the fork is matched to its session once that is indexed.
+fn record_native_fork_link(
+    parent: &crate::model::Session,
+    fork_session_id: Option<String>,
+) -> Option<i64> {
     use crate::model::{ForkLink, ForkMode};
-    let now = crate::tui::format::now_unix_secs();
-    if let Ok(store) = open_store() {
-        let link = ForkLink {
-            fork_session_id,
-            parent_session_id: parent.id.clone(),
-            parent_agent: parent.agent,
-            fork_agent: parent.agent,
-            mode: ForkMode::Native,
-            directory: parent.directory.clone(),
-            created: now,
-        };
-        let _ = store.insert_fork_link(&link);
-    }
+    let store = open_store().ok()?;
+    let link = ForkLink {
+        fork_session_id,
+        parent_session_id: parent.id.clone(),
+        parent_agent: parent.agent,
+        fork_agent: parent.agent,
+        mode: ForkMode::Native,
+        directory: parent.directory.clone(),
+        created: crate::tui::format::now_unix_secs(),
+    };
+    store.insert_fork_link(&link).ok()
 }
 
 fn record_translated_fork_link(parent: &crate::model::Session, child: &crate::model::Session) {
