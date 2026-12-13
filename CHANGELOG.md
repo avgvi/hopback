@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`opencode api session.fork`) and opens the new session; with OpenCode 1.x
   it starts the TUI with `--fork`. `hb fork --json` on an OpenCode 2 session
   creates the fork and returns it with `created: true`.
+- A search that starts with a non-ASCII letter no longer crashes. Matching a
+  word stepped one byte at a time, which broke inside letters such as `т` or
+  `é`.
 
 ## [0.2.1] - 2026-12-05
 
