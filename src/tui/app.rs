@@ -599,18 +599,20 @@ impl App {
         let empty_fts = HashMap::new();
 
         let pq = self.parse_live();
-        self.results = search::rank(
-            &self.all,
-            pq.text.trim(),
-            &pq.filters,
-            &empty_fts,
-            search::DEFAULT_LIMIT,
-        );
+        // Pinned sessions go first whatever their age or score, so with pins
+        // the list is cut to its length only after they have moved up.
+        let limit = if self.pinned.is_empty() {
+            search::DEFAULT_LIMIT
+        } else {
+            usize::MAX
+        };
+        self.results = search::rank(&self.all, pq.text.trim(), &pq.filters, &empty_fts, limit);
 
         if !self.pinned.is_empty() {
             let pinned = &self.pinned;
             self.results
                 .sort_by_key(|r| !pinned.contains(&r.session.key()));
+            self.results.truncate(search::DEFAULT_LIMIT);
         }
 
         self.selected = prev_key
@@ -1761,6 +1763,30 @@ mod tests {
         assert_eq!((app.query.as_str(), app.cursor), ("fix ", 0));
         press(&mut app, KeyCode::Backspace);
         assert_eq!(app.query, "fix ", "nothing before the cursor to delete");
+    }
+
+    #[test]
+    fn a_pinned_session_stays_on_top_however_old_it_is() {
+        let count = search::DEFAULT_LIMIT as i64 + 5;
+        let sessions = (1..=count)
+            .map(|n| sess(&format!("s{n}"), &format!("task number {n}"), n))
+            .collect();
+        let mut app = app_with(sessions);
+        app.pinned.insert(key(AgentId::Claude, "s1"));
+
+        app.rerank();
+        assert_eq!(app.results.len(), search::DEFAULT_LIMIT);
+        assert_eq!(
+            app.results[0].session.id, "s1",
+            "the oldest session, pinned"
+        );
+        assert_eq!(app.results[1].session.id, format!("s{count}"));
+
+        // The same when it is a weak match among more matches than the list holds.
+        app.query = "task".into();
+        app.rerank();
+        assert_eq!(app.results.len(), search::DEFAULT_LIMIT);
+        assert_eq!(app.results[0].session.id, "s1");
     }
 
     #[test]

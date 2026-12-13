@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enter, and the pin, hide and fork keys, pressed right after typing now act
   on the session the search found. Within 50 ms of the last letter, for
   example with pasted text, they acted on the row selected before the search.
+- A pinned session stays at the top of the list when it is older than the
+  newest 200 sessions. It was cut from the list before pins were moved up.
 
 ## [0.2.1] - 2026-12-05
 
