@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Copilot Chat sessions that newer VS Code versions store as `.jsonl` files
   are found, and on Linux the adapter looks in `~/.config/Code/User`. Only
   `.json` files in the macOS folder were read.
+- Escape sequences in a session's text no longer reach the terminal. A title,
+  folder or message that held them could change the window title or write to
+  the clipboard when the list view or `--list` printed it. They are removed
+  when a session is indexed and again where its text is printed.
 
 ## [0.2.2] - 2026-12-13
 

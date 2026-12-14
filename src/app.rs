@@ -2,6 +2,7 @@ use std::sync::mpsc;
 
 use crate::cli::{Cli, Command, ConfigAction, HiddenAction, PermissionAction};
 use crate::model::{PermissionPolicy, Session, SessionKey};
+use crate::printable::printable;
 use crate::search::Filters;
 use crate::store::Store;
 use crate::tui::{BgEvent, Outcome};
@@ -386,8 +387,8 @@ fn run_hidden_config(action: &HiddenAction) -> Result<()> {
                 println!(
                     "{:<24} {:<40} {}",
                     s.key(),
-                    truncate(&s.title, 40),
-                    s.directory
+                    truncate(&printable(&s.title), 40),
+                    printable(&s.directory)
                 );
             }
             Ok(())
@@ -748,8 +749,8 @@ fn list_to_stdout(store: &Store, query: &str, filters: &Filters, args: &Cli) -> 
         println!(
             "{:<14} {:<40} {}",
             s.agent.as_str(),
-            truncate(&s.title, 40),
-            s.directory
+            truncate(&printable(&s.title), 40),
+            printable(&s.directory)
         );
     }
     Ok(())
