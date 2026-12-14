@@ -48,6 +48,25 @@ fn codex_session(home: &Path, id: &str, ts: &str, prompt: &str) {
     );
 }
 
+/// A Pi session in `/work/app`. `parent` is the file a fork was made from.
+fn pi_session(home: &Path, id: &str, ts: &str, parent: Option<&Path>) -> PathBuf {
+    let path = home.join(format!(
+        ".pi/agent/sessions/--work-app--/{}_{id}.jsonl",
+        ts.replace(':', "-")
+    ));
+    let parent = parent
+        .map(|p| format!(",\"parentSession\":\"{}\"", p.display()))
+        .unwrap_or_default();
+    write(
+        &path,
+        &format!(
+            "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"{ts}\",\"cwd\":\"/work/app\"{parent}}}\n\
+             {{\"type\":\"message\",\"id\":\"u1\",\"parentId\":null,\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"user\",\"content\":\"tidy the changelog\"}}}}\n"
+        ),
+    );
+    path
+}
+
 /// A time `secs` from now, as the agents write it.
 fn from_now(secs: i64) -> String {
     let now = SystemTime::now()
@@ -182,4 +201,48 @@ fn a_claude_fork_gets_its_id_from_hopback_and_only_that_session_is_marked() {
         json!({"agent": "claude", "id": "c1"})
     );
     assert_eq!(sb.forked_from("claude", "c7"), Value::Null);
+}
+
+#[test]
+fn a_fork_made_in_pi_is_marked_from_its_own_header() {
+    let sb = sandbox();
+    let parent = pi_session(&sb.home, "p1", "2026-06-01T10:00:00.000Z", None);
+    pi_session(&sb.home, "p2", "2026-06-03T10:00:00.000Z", Some(&parent));
+    pi_session(&sb.home, "p3", "2026-06-04T10:00:00.000Z", None);
+
+    assert_eq!(sb.forked_from("pi", "p1"), Value::Null);
+    assert_eq!(
+        sb.forked_from("pi", "p2"),
+        json!({"agent": "pi", "id": "p1"})
+    );
+    assert_eq!(sb.forked_from("pi", "p3"), Value::Null);
+}
+
+#[test]
+fn a_pi_fork_started_by_hopback_is_marked_once_and_exactly() {
+    let sb = sandbox();
+    sb.install("pi");
+    let parent = pi_session(&sb.home, "p1", "2026-06-01T10:00:00.000Z", None);
+
+    let out = sb.run(&["fork", "--json", "--dry-run", "pi:p1"]);
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["mode"], "native");
+    assert_eq!(plan["launch_command"], json!(["pi", "--fork", "p1"]));
+    assert!(plan["session"].is_null(), "Pi picks the new id itself");
+
+    assert!(sb.run(&["fork", "pi:p1"]).status.success());
+    assert_eq!(sb.calls(), "--fork p1\n");
+
+    // Pi writes the fork with its parent; another session starts just before.
+    pi_session(&sb.home, "p8", &from_now(1), None);
+    pi_session(&sb.home, "p9", &from_now(2), Some(&parent));
+    assert_eq!(
+        sb.forked_from("pi", "p9"),
+        json!({"agent": "pi", "id": "p1"})
+    );
+    assert_eq!(
+        sb.forked_from("pi", "p8"),
+        Value::Null,
+        "the launch is settled by the fork's header, not by the first new session"
+    );
 }

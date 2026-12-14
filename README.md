@@ -121,7 +121,7 @@ hb fork claude:5f0c2a9e-...                       # native fork: the agent forks
 ```
 
 - Translated forks exist between Claude Code and Codex.
-- Native forks are available where the agent has one: Claude Code, Codex, OpenCode and Goose.
+- Native forks are available where the agent has one: Claude Code, Codex, OpenCode, Goose and Pi.
 - A forked session shows a `↳` mark in the list, and `forked_from` in the JSON output.
 
 ![The fork menu on a Claude Code session, with the translated Codex fork selected](docs/screen-fork.png)
@@ -137,7 +137,7 @@ hb fork claude:5f0c2a9e-...                       # native fork: the agent forks
 | Kimi Code | `kimi` | `kimi --session <id>` | no | no |
 | Kiro CLI | `kiro` | `kiro-cli chat --resume-id <id>` | no | no |
 | Goose | `goose` | `goose session --resume --session-id <id>` | yes | no |
-| Pi | `pi` | `pi --session <id>` | no | no |
+| Pi | `pi` | `pi --session <id>` | yes | no |
 | Cursor CLI | `cursor` | `agent --resume <id>` | no | no |
 | Grok Build | `grok` | `grok --resume <id>` | no | no |
 | Gemini CLI | `gemini` | `gemini --resume <id>` | no | no |

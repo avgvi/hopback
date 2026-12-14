@@ -23,7 +23,7 @@ hb fork claude:5f0c2a9e-...                       # native fork: the agent forks
 
 - **Translated forks** exist between Claude Code and Codex.
 - **Native forks** are available where the agent has one: Claude Code, Codex,
-  OpenCode and Goose.
+  OpenCode, Goose and Pi.
 
 A forked session shows a `↳` mark in the list, and `forked_from` in the
 [JSON output](../../reference/json/).

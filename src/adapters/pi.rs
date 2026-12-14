@@ -170,6 +170,35 @@ fn header_id(path: &Path) -> Option<String> {
     }
 }
 
+/// The id of the session a fork was made from. Pi writes the parent's file
+/// path into the fork's header as `parentSession`; the id is that file's
+/// header id, or its file name's suffix once the file is gone.
+fn header_parent_id(path: &Path) -> Option<String> {
+    let mut reader = BufReader::new(File::open(path).ok()?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        if line.iter().all(|b| b.is_ascii_whitespace()) {
+            continue;
+        }
+        let Ok(header) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if header.get("type").and_then(Value::as_str) != Some("session") {
+            return None;
+        }
+        let parent = header.get("parentSession")?.as_str()?.trim();
+        if parent.is_empty() {
+            return None;
+        }
+        let id = session_id_for_file(Path::new(parent));
+        return (!id.is_empty()).then_some(id);
+    }
+}
+
 /// The session id, used both as the scan key and as `Session::id`: the header
 /// id, which is what `pi --session` matches, else the file name's suffix.
 ///
@@ -391,6 +420,31 @@ impl Adapter for PiAdapter {
             "--session".to_string(),
             session.id.clone(),
         ]
+    }
+
+    fn supports_fork(&self) -> bool {
+        true
+    }
+
+    /// `pi --fork <path|id>` copies the session into a new one in the current
+    /// directory and opens it. Pi picks the new id.
+    fn fork_command(
+        &self,
+        seed: &Session,
+        _new_id: Option<&str>,
+        _name: Option<&str>,
+        _yolo: bool,
+    ) -> Option<Vec<String>> {
+        Some(vec![
+            "pi".to_string(),
+            "--fork".to_string(),
+            seed.id.clone(),
+        ])
+    }
+
+    fn fork_parent(&self, session: &Session) -> Option<String> {
+        let path = session.source_path.as_deref()?;
+        header_parent_id(Path::new(path)).filter(|parent| *parent != session.id)
     }
 }
 
