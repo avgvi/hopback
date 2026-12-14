@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that still matched. The highlight now follows its session only once it has
   been moved off the top row, and hiding a session leaves it where it was
   instead of sending it to the top.
+- A Claude Code session whose prompts are all 10 characters or shorter, such
+  as "fix tests", is listed. It was left out of the index.
 
 ## [0.2.2] - 2026-12-13
 
