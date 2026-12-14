@@ -12,7 +12,7 @@ description: The fifteen agents hopback indexes, how each is resumed, and which 
 | Kimi Code | `kimi` | `kimi --session <id>` | no | no |
 | Kiro CLI | `kiro` | `kiro-cli chat --resume-id <id>` | no | no |
 | Goose | `goose` | `goose session --resume --session-id <id>` | yes | no |
-| Pi | `pi` | `pi --session <id>` | no | no |
+| Pi | `pi` | `pi --session <id>` | yes | no |
 | Cursor CLI | `cursor` | `agent --resume <id>` | no | no |
 | Grok Build | `grok` | `grok --resume <id>` | no | no |
 | Gemini CLI | `gemini` | `gemini --resume <id>` | no | no |

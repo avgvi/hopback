@@ -72,6 +72,12 @@ pub trait Adapter: Send + Sync {
         None
     }
 
+    /// The id of the session that `session` was forked from, for an agent
+    /// whose own files record it. Such a fork is marked whoever made it.
+    fn fork_parent(&self, _session: &Session) -> Option<String> {
+        None
+    }
+
     /// Runs `fork_request` and returns the session it made.
     fn create_fork(&self, _seed: &Session) -> Result<Session> {
         anyhow::bail!("{} forks when it starts", self.id().as_str())

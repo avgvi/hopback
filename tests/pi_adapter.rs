@@ -1,7 +1,6 @@
 //! Fixture tests for the Pi coding agent's session store:
 //! `~/.pi/agent/sessions/<workspace>/<timestamp>_<uuid>.jsonl`, or a flat
-//! custom directory. The row shapes have not been compared with files written
-//! by a real Pi.
+//! custom directory.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -164,7 +163,7 @@ fn parses_messages_and_metadata() {
 }
 
 #[test]
-fn resumes_by_session_id_without_a_yolo_or_fork_variant() {
+fn resumes_and_forks_by_session_id_without_a_yolo_variant() {
     let (_tmp, adapter, path) = main_fixture();
     let s = adapter.parse(&path).unwrap().unwrap();
     assert_eq!(adapter.id(), AgentId::Pi);
@@ -178,9 +177,51 @@ fn resumes_by_session_id_without_a_yolo_or_fork_variant() {
     );
     assert!(!adapter.supports_yolo());
     assert!(!adapter.detects_yolo());
-    assert!(!adapter.supports_fork());
-    assert!(adapter.fork_command(&s, None, None, false).is_none());
+    assert!(adapter.supports_fork());
+    assert_eq!(
+        adapter.fork_command(&s, None, None, true).unwrap(),
+        ["pi", "--fork", MAIN_ID]
+    );
     assert!(adapter.mtime_is_per_session());
+}
+
+#[test]
+fn a_fork_names_its_parent_in_the_header() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sessions = tmp.path().join("sessions");
+    let adapter = PiAdapter::with_sessions_dir(sessions.clone());
+    let workspace = sessions.join(WORKSPACE);
+    let fork_header = |id: &str, parent: &Path| {
+        format!(
+            r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-07-15T10:05:00.000Z","cwd":"/work/app","parentSession":"{}"}}"#,
+            parent.display()
+        )
+    };
+    let parent_of = |path: &Path| {
+        let session = adapter.parse(path).unwrap().unwrap();
+        adapter.fork_parent(&session)
+    };
+
+    // Not a fork.
+    let parent = workspace.join(format!("2026-07-15T10-00-00-000Z_{MAIN_ID}.jsonl"));
+    write_simple(&parent, MAIN_ID);
+    assert_eq!(parent_of(&parent), None);
+
+    // The parent's id is its header id, whatever its file is called.
+    let renamed = workspace.join("kept-copy.jsonl");
+    write_simple(&renamed, HEADER_ID);
+    let fork = workspace.join(format!("2026-07-15T10-05-00-000Z_{FILE_ID}.jsonl"));
+    write_lines(&fork, &[&fork_header(FILE_ID, &renamed), &user("Prompt")]);
+    assert_eq!(parent_of(&fork).as_deref(), Some(HEADER_ID));
+
+    // Once the parent's file is gone, its id is read from the path.
+    let gone = workspace.join(format!("2026-07-14T09-00-00-000Z_{MAIN_ID}.jsonl"));
+    write_lines(&fork, &[&fork_header(FILE_ID, &gone), &user("Prompt")]);
+    assert_eq!(parent_of(&fork).as_deref(), Some(MAIN_ID));
+
+    // A header that points at its own file is not a fork.
+    write_lines(&fork, &[&fork_header(FILE_ID, &fork), &user("Prompt")]);
+    assert_eq!(parent_of(&fork), None);
 }
 
 #[test]

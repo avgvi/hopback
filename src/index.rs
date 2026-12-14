@@ -158,6 +158,22 @@ fn run(
             dirs,
             removed,
         )?;
+
+        // Forks whose own files name their parent, before the launches that
+        // are still waiting for a session are matched by time.
+        if let Some(adapter) = adapters.iter().find(|a| a.id() == pass.agent) {
+            for session in &pass.upserts {
+                if let Some(parent) = adapter.fork_parent(session) {
+                    let _ = store.record_declared_fork(
+                        pass.agent,
+                        &session.id,
+                        &parent,
+                        &session.directory,
+                        session.timestamp,
+                    );
+                }
+            }
+        }
     }
 
     if format_changed {

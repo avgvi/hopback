@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Native forks of Pi sessions, with `pi --fork <id>`: Ctrl+F in the list and
+  `hb fork pi:<id>`.
+- A fork made in Pi itself is marked as a fork. Pi writes the parent into the
+  fork's file, and hopback reads it from there.
+
 ## [0.2.2] - 2026-12-13
 
 ### Fixed

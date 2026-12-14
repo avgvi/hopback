@@ -52,6 +52,57 @@ impl Store {
         Ok(())
     }
 
+    /// Records that `fork_id` is a native fork of `parent_id`, as the agent's
+    /// own files say. A launch of that parent that is still waiting for its
+    /// session takes the id; otherwise a new link is added. Returns false
+    /// when the fork was already known.
+    pub fn record_declared_fork(
+        &self,
+        agent: AgentId,
+        fork_id: &str,
+        parent_id: &str,
+        directory: &str,
+        created: i64,
+    ) -> Result<bool> {
+        let known: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM fork_links
+                            WHERE fork_agent = ?1 AND fork_session_id = ?2)",
+            params![agent.as_str(), fork_id],
+            |r| r.get(0),
+        )?;
+        if known {
+            return Ok(false);
+        }
+        let waiting: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM fork_links
+                 WHERE fork_session_id IS NULL AND mode = 'native'
+                   AND parent_agent = ?1 AND fork_agent = ?1
+                   AND parent_session_id = ?2
+                 ORDER BY created, id
+                 LIMIT 1",
+                params![agent.as_str(), parent_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match waiting {
+            Some(rowid) => self.set_fork_session_id(rowid, fork_id)?,
+            None => {
+                self.insert_fork_link(&ForkLink {
+                    fork_session_id: Some(fork_id.to_string()),
+                    parent_session_id: parent_id.to_string(),
+                    parent_agent: agent,
+                    fork_agent: agent,
+                    mode: ForkMode::Native,
+                    directory: directory.to_string(),
+                    created,
+                })?;
+            }
+        }
+        Ok(true)
+    }
+
     pub fn delete_fork_link(&self, rowid: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM fork_links WHERE id = ?1", params![rowid])?;
@@ -265,6 +316,48 @@ mod tests {
             s.list_fork_links().unwrap()[0].fork_session_id,
             Some("child".to_string())
         );
+    }
+
+    #[test]
+    fn a_declared_fork_is_recorded_once() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(s
+            .record_declared_fork(AgentId::Pi, "child", "parent", "/work", 10)
+            .unwrap());
+        assert!(!s
+            .record_declared_fork(AgentId::Pi, "child", "parent", "/work", 10)
+            .unwrap());
+        let links = s.list_fork_links().unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].fork_session_id.as_deref(), Some("child"));
+        assert_eq!(links[0].parent_session_id, "parent");
+        assert_eq!(links[0].fork_agent, AgentId::Pi);
+        assert_eq!(links[0].mode, ForkMode::Native);
+    }
+
+    #[test]
+    fn a_declared_fork_settles_the_launch_that_waits_for_it() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_fork_link(&native_link(AgentId::Pi, "parent", None, "/work", 100))
+            .unwrap();
+        s.insert_fork_link(&native_link(AgentId::Pi, "other", None, "/work", 101))
+            .unwrap();
+        s.insert_fork_link(&native_link(AgentId::Codex, "parent", None, "/work", 102))
+            .unwrap();
+
+        assert!(s
+            .record_declared_fork(AgentId::Pi, "child", "parent", "/work", 105)
+            .unwrap());
+        let links = s.list_fork_links().unwrap();
+        assert_eq!(links.len(), 3, "the waiting launch is used, not a new link");
+        let settled: Vec<_> = links
+            .iter()
+            .filter(|l| l.fork_session_id.is_some())
+            .collect();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].fork_agent, AgentId::Pi);
+        assert_eq!(settled[0].parent_session_id, "parent");
+        assert_eq!(settled[0].created, 100);
     }
 
     #[test]
