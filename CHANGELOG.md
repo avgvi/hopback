@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of sending it to the top.
 - A Claude Code session whose prompts are all 10 characters or shorter, such
   as "fix tests", is listed. It was left out of the index.
+- Copilot Chat sessions that newer VS Code versions store as `.jsonl` files
+  are found, and on Linux the adapter looks in `~/.config/Code/User`. Only
+  `.json` files in the macOS folder were read.
 
 ## [0.2.2] - 2026-12-13
 
