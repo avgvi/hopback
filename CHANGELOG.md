@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A first index and `--rebuild` are several times faster on a large history.
   Storing a session read the whole search table to find its old row, so the
   time grew with the square of the number of sessions.
+- Leaving the list view no longer waits for the background index. Quitting or
+  pressing Enter during a long first index left the terminal blank until the
+  index was done. Each agent's sessions are now stored as soon as that agent
+  has been read, and an index that is cut short keeps them.
+- `--rebuild` and the re-index after an upgrade no longer empty the index
+  first. A listing from another terminal showed no sessions while they ran.
 
 ## [0.2.2] - 2026-12-13
 

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, Stdout};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -63,6 +64,9 @@ pub(super) enum Refresh {
 const DEBOUNCE: Duration = Duration::from_millis(50);
 
 const TICK: Duration = Duration::from_millis(16);
+
+/// How long closing the list waits for a refresh that is still running.
+const EXIT_GRACE: Duration = Duration::from_millis(200);
 
 /// Two clicks on the same row within this time are a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -840,10 +844,17 @@ pub fn run(
     filters: Filters,
     yolo: bool,
     store: Option<crate::store::Store>,
-    index_spawn: impl FnOnce(mpsc::Sender<BgEvent>) + Send + 'static,
+    index_spawn: impl FnOnce(mpsc::Sender<BgEvent>, &AtomicBool) + Send + 'static,
 ) -> Result<Outcome> {
     let (tx, rx) = mpsc::channel::<BgEvent>();
-    let bg = std::thread::spawn(move || index_spawn(tx));
+    // Set when the list closes, so the refresh writes nothing more.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let refresh_stop = Arc::clone(&stop);
+    std::thread::spawn(move || {
+        index_spawn(tx, &refresh_stop);
+        let _ = done_tx.send(());
+    });
 
     let mut terminal = setup_terminal()?;
     let mut app = App::new(initial, initial_query, filters, yolo);
@@ -852,7 +863,12 @@ pub fn run(
     }
     let outcome = event_loop(&mut terminal, &mut app, &rx);
     restore_terminal(&mut terminal)?;
-    let _ = bg.join();
+    // A refresh that is nearly done gets a moment to finish. A longer one is
+    // told to stop instead of holding up the agent or the shell prompt: what
+    // it has stored stays, and the next start reads the rest.
+    if done_rx.recv_timeout(EXIT_GRACE).is_err() {
+        stop.store(true, Ordering::Relaxed);
+    }
     outcome
 }
 

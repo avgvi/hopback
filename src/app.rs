@@ -804,7 +804,7 @@ fn run_tui(
 
     let tui_store = open_store().ok();
 
-    let index_spawn = move |tx: mpsc::Sender<BgEvent>| {
+    let index_spawn = move |tx: mpsc::Sender<BgEvent>, stop: &std::sync::atomic::AtomicBool| {
         let mut store = store;
         let tx_del = tx.clone();
         let mut on_session = |s: &crate::model::Session| {
@@ -817,8 +817,12 @@ fn run_tui(
             });
         };
         if refresh {
-            let _ =
-                index::index_streaming(&mut store, Some(&mut on_session), Some(&mut on_deleted));
+            let _ = index::index_streaming_until(
+                &mut store,
+                Some(&mut on_session),
+                Some(&mut on_deleted),
+                stop,
+            );
             let _ = tx.send(BgEvent::IndexingDone);
         } else {
             let _ = tx.send(BgEvent::IndexingSkipped);

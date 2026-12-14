@@ -32,11 +32,50 @@ impl Store {
         dir_mtimes: &[(String, i64)],
         removed_dirs: &[String],
     ) -> Result<()> {
+        self.apply_pass_with(
+            agent,
+            upserts,
+            deleted,
+            false,
+            dir_agent,
+            dir_mtimes,
+            removed_dirs,
+            &|| true,
+        )?;
+        Ok(())
+    }
+
+    /// Writes what one agent's scan found, in one transaction. With
+    /// `replace`, `upserts` are all of the agent's sessions and take the
+    /// place of the ones stored before; otherwise they are the new and
+    /// changed ones and `deleted` the ones that are gone.
+    ///
+    /// `keep_going` is asked before each session is written. When it says no,
+    /// nothing is written and the result is `false`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_pass_with(
+        &mut self,
+        agent: AgentId,
+        upserts: &[Session],
+        deleted: &[String],
+        replace: bool,
+        dir_agent: Option<AgentId>,
+        dir_mtimes: &[(String, i64)],
+        removed_dirs: &[String],
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<bool> {
         let tx = self.conn.transaction()?;
-        for id in deleted {
-            super::sessions::delete_one(&tx, agent, id)?;
+        if replace {
+            super::sessions::delete_agent(&tx, agent)?;
+        } else {
+            for id in deleted {
+                super::sessions::delete_one(&tx, agent, id)?;
+            }
         }
         for s in upserts {
+            if !keep_going() {
+                return Ok(false);
+            }
             super::sessions::upsert_one(&tx, s)?;
         }
         if let Some(agent) = dir_agent {
@@ -55,6 +94,11 @@ impl Store {
             }
         }
         tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn clear_dir_mtimes(&mut self) -> Result<()> {
+        self.conn.execute("DELETE FROM dir_mtimes", [])?;
         Ok(())
     }
 }

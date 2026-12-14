@@ -158,6 +158,11 @@ pub(super) fn delete_one(conn: &Connection, agent: AgentId, id: &str) -> Result<
         "DELETE FROM sessions WHERE agent = ?1 AND id = ?2",
         params![agent.as_str(), id],
     )?;
+    Ok(())
+}
+
+/// Removes every session of one agent, and their rows in the search table.
+pub(super) fn delete_agent(conn: &Connection, agent: AgentId) -> Result<()> {
     conn.execute(
         "DELETE FROM sessions_fts WHERE agent = ?1",
         params![agent.as_str()],
@@ -200,6 +205,35 @@ impl Store {
         }
         for s in upserts {
             upsert_one(&tx, s)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The ids of one agent's indexed sessions.
+    pub fn session_ids(&self, agent: AgentId) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM sessions WHERE agent = ?1")?;
+        let rows = stmt.query_map(params![agent.as_str()], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Removes the sessions of every agent that is not in `agents`: after a
+    /// rebuild, those are agents whose files are no longer there.
+    pub fn retain_agents(&mut self, agents: &[AgentId]) -> Result<()> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT agent FROM sessions")?;
+        let stored: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        let tx = self.conn.transaction()?;
+        for name in stored {
+            if agents.iter().any(|agent| agent.as_str() == name) {
+                continue;
+            }
+            tx.execute("DELETE FROM sessions_fts WHERE agent = ?1", params![name])?;
+            tx.execute("DELETE FROM sessions WHERE agent = ?1", params![name])?;
         }
         tx.commit()?;
         Ok(())
