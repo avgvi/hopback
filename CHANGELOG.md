@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   older session in the folder that got a message after the launch could take
   the mark, and a fork that was used for more than ten minutes before the next
   index was never marked. The fork is now matched by when it was started.
+- A first index and `--rebuild` are several times faster on a large history.
+  Storing a session read the whole search table to find its old row, so the
+  time grew with the square of the number of sessions.
 
 ## [0.2.2] - 2026-12-13
 

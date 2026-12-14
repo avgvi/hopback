@@ -30,6 +30,7 @@ CREATE TABLE sessions (
     yolo          INTEGER NOT NULL,
     source_path   TEXT,
     created       INTEGER,
+    fts_rowid     INTEGER,
     PRIMARY KEY (agent, id)
 );
 CREATE INDEX idx_sessions_agent     ON sessions(agent);
@@ -225,6 +226,12 @@ const SCHEMA_V9_SESSION_CREATED: &str = r#"
 ALTER TABLE sessions ADD COLUMN created INTEGER;
 "#;
 
+/// The session's row in `sessions_fts`, so that row can be replaced without
+/// reading the whole table.
+const SCHEMA_V10_SESSION_FTS_ROW: &str = r#"
+ALTER TABLE sessions ADD COLUMN fts_rowid INTEGER;
+"#;
+
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -261,6 +268,10 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 9,
         sql: SCHEMA_V9_SESSION_CREATED,
+    },
+    Migration {
+        version: 10,
+        sql: SCHEMA_V10_SESSION_FTS_ROW,
     },
 ];
 
