@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fork made in Pi itself is marked as a fork. Pi writes the parent into the
   fork's file, and hopback reads it from there.
 
+### Fixed
+
+- Enter opens the top row of the list. The highlight stayed on the session it
+  was on before: right after start, when the refresh found a newer session,
+  Enter resumed the previous one, and after a search it opened the old row if
+  that still matched. The highlight now follows its session only once it has
+  been moved off the top row, and hiding a session leaves it where it was
+  instead of sending it to the top.
+
 ## [0.2.2] - 2026-12-13
 
 ### Fixed
