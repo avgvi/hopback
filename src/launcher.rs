@@ -113,8 +113,15 @@ pub fn create_fork(session: &Session) -> Result<Session> {
         .create_fork(session)
 }
 
-pub fn fork(session: &Session, name: Option<&str>, yolo: bool) -> Result<std::convert::Infallible> {
-    let argv = fork_argv(session, None, name, yolo)?;
+/// Starts the agent on a fork of `session`. `new_id` is the fork's id, for an
+/// agent that takes it from the command.
+pub fn fork(
+    session: &Session,
+    new_id: Option<&str>,
+    name: Option<&str>,
+    yolo: bool,
+) -> Result<std::convert::Infallible> {
+    let argv = fork_argv(session, new_id, name, yolo)?;
     exec_in_dir(&argv, &session.directory)
 }
 

@@ -306,6 +306,8 @@ fn fts_scores(store: &Store, query: &str) -> Result<std::collections::HashMap<Se
     Ok(out)
 }
 
+/// True when `needle` occurs in `haystack` with no letter or digit right
+/// before or after it.
 fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
@@ -313,17 +315,18 @@ fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
     if !needle.chars().any(|c| c.is_alphanumeric()) {
         return haystack.contains(needle);
     }
-    let hb = haystack.as_bytes();
     let mut from = 0;
     while let Some(rel) = haystack[from..].find(needle) {
         let start = from + rel;
         let end = start + needle.len();
-        let before_ok = start == 0 || !(hb[start - 1] as char).is_alphanumeric();
-        let after_ok = end >= hb.len() || !(hb[end] as char).is_alphanumeric();
-        if before_ok && after_ok {
+        let joined = |neighbor: Option<char>| neighbor.is_some_and(char::is_alphanumeric);
+        if !joined(haystack[..start].chars().next_back()) && !joined(haystack[end..].chars().next())
+        {
             return true;
         }
-        from = start + 1;
+        // Look again after the first character of this match, which can be
+        // more than one byte long.
+        from = start + haystack[start..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -345,6 +348,8 @@ fn build_fts_query(query: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::config::AgentId;
 
@@ -603,5 +608,36 @@ mod tests {
         let off = first_match_offset(content, "match").unwrap();
         assert!(content.is_char_boundary(off));
         assert!(content[off..].starts_with("match"));
+    }
+
+    #[test]
+    fn word_bounded_match_steps_over_multibyte_characters() {
+        // The first occurrence is inside a longer word, so the search moves on.
+        assert!(!contains_word_bounded("напиши тесты для модуля", "тест"));
+        assert!(contains_word_bounded("протестируй этот тест", "тест"));
+        assert!(contains_word_bounded("日本語 の 日本", "日本"));
+        assert!(!contains_word_bounded("cafés", "é"));
+        assert!(contains_word_bounded("un café é", "é"));
+    }
+
+    #[test]
+    fn word_bounded_match_sees_non_ascii_letters_as_letters() {
+        assert!(!contains_word_bounded("überauth", "auth"));
+        assert!(!contains_word_bounded("authé", "auth"));
+        assert!(contains_word_bounded("«auth»", "auth"));
+        assert!(contains_word_bounded("auth: fix", "auth"));
+    }
+
+    #[test]
+    fn a_non_ascii_query_ranks_without_panicking() {
+        let sessions = vec![
+            sess("ru", "напиши тесты для модуля авторизации", "", 2),
+            sess("jp", "日本語のREADMEを書いて", "", 1),
+        ];
+        for query in ["тест", "тес", "модул", "日本", "é", "я"] {
+            rank(&sessions, query, &Filters::default(), &HashMap::new(), 10);
+        }
+        let exact = rank(&sessions, "тесты", &Filters::default(), &HashMap::new(), 10);
+        assert_eq!(exact[0].session.id, "ru");
     }
 }

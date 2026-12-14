@@ -15,6 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`opencode api session.fork`) and opens the new session; with OpenCode 1.x
   it starts the TUI with `--fork`. `hb fork --json` on an OpenCode 2 session
   creates the fork and returns it with `created: true`.
+- A search that starts with a non-ASCII letter no longer crashes. Matching a
+  word stepped one byte at a time, which broke inside letters such as `т` or
+  `é`.
+- Enter, and the pin, hide and fork keys, pressed right after typing now act
+  on the session the search found. Within 50 ms of the last letter, for
+  example with pasted text, they acted on the row selected before the search.
+- A pinned session stays at the top of the list when it is older than the
+  newest 200 sessions. It was cut from the list before pins were moved up.
+- A native Codex fork keeps `--dangerously-bypass-approvals-and-sandbox` when
+  the session, `--yolo` or the stored setting asks for it. Resuming did, and
+  forking dropped it.
+- A fork mark no longer lands on an unrelated session. A native fork that
+  made no session, because the agent could not start or was closed at once,
+  left a note that marked the next new session in that folder as its fork.
+  Now a failed launch leaves no note, a Claude Code fork is started with an
+  id hopback picks, and for the other agents only the first new session
+  within ten minutes of the launch can be the fork.
 
 ## [0.2.1] - 2026-12-05
 

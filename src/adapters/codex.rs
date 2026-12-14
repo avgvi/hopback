@@ -468,13 +468,15 @@ impl Adapter for CodexAdapter {
         seed: &Session,
         _new_id: Option<&str>,
         _name: Option<&str>,
-        _yolo: bool,
+        yolo: bool,
     ) -> Option<Vec<String>> {
-        Some(vec![
-            "codex".to_string(),
-            "fork".to_string(),
-            seed.id.clone(),
-        ])
+        let mut cmd = vec!["codex".to_string()];
+        if yolo {
+            cmd.push("--dangerously-bypass-approvals-and-sandbox".to_string());
+        }
+        cmd.push("fork".to_string());
+        cmd.push(seed.id.clone());
+        Some(cmd)
     }
 }
 
@@ -606,6 +608,15 @@ mod tests {
         assert_eq!(
             a.fork_command(&s, None, None, false).unwrap(),
             vec!["codex", "fork", "019cc0f4-uuid"]
+        );
+        assert_eq!(
+            a.fork_command(&s, None, None, true).unwrap(),
+            vec![
+                "codex",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "fork",
+                "019cc0f4-uuid"
+            ]
         );
     }
 }
