@@ -314,7 +314,16 @@ impl Store {
         if current >= target {
             return Ok(());
         }
-        let tx = self.conn.transaction()?;
+        // Another hopback may be migrating the same file right now. Taking
+        // the write lock first and reading the version again under it means
+        // each step runs once, whoever gets there first.
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if current >= target {
+            return Ok(());
+        }
         for m in migrations {
             if m.version > current && m.version <= target {
                 tx.execute_batch(m.sql)
@@ -356,6 +365,21 @@ mod tests {
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
             .unwrap();
         assert_eq!(mode.to_lowercase(), "wal");
+    }
+
+    #[test]
+    fn stores_opened_at_the_same_moment_all_succeed() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("hopback.db");
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || Store::open(&path).map(|s| s.schema_version().unwrap()))
+            })
+            .collect();
+        for handle in handles {
+            assert_eq!(handle.join().unwrap().unwrap(), SCHEMA_VERSION);
+        }
     }
 
     #[test]
