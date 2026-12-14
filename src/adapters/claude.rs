@@ -275,6 +275,7 @@ pub fn parse_jsonl_with_titles(
         mtime: mtime_ns,
         yolo: permission_mode == "bypassPermissions",
         source_path: None,
+        created: None,
     })
 }
 

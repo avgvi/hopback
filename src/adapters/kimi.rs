@@ -740,6 +740,7 @@ impl Adapter for KimiAdapter {
             mtime,
             yolo: false,
             source_path: Some(path.to_string_lossy().to_string()),
+            created: None,
         }))
     }
 

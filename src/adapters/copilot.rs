@@ -190,6 +190,7 @@ pub fn parse_jsonl(bytes: &[u8], fallback: &str, mtime_ns: i64) -> Option<Sessio
         mtime: mtime_ns,
         yolo: false,
         source_path: None,
+        created: None,
     })
 }
 

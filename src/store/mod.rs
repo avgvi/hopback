@@ -29,6 +29,7 @@ CREATE TABLE sessions (
     mtime         INTEGER NOT NULL,
     yolo          INTEGER NOT NULL,
     source_path   TEXT,
+    created       INTEGER,
     PRIMARY KEY (agent, id)
 );
 CREATE INDEX idx_sessions_agent     ON sessions(agent);
@@ -218,6 +219,12 @@ const SCHEMA_V8_HIDDEN_OVERRIDES: &str = r#"
 ALTER TABLE session_overrides ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// When the session was started, where the agent keeps that apart from its
+/// last activity.
+const SCHEMA_V9_SESSION_CREATED: &str = r#"
+ALTER TABLE sessions ADD COLUMN created INTEGER;
+"#;
+
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -250,6 +257,10 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 8,
         sql: SCHEMA_V8_HIDDEN_OVERRIDES,
+    },
+    Migration {
+        version: 9,
+        sql: SCHEMA_V9_SESSION_CREATED,
     },
 ];
 
@@ -409,6 +420,11 @@ mod tests {
             conn.execute_batch(
                 "CREATE TABLE seeds (name TEXT PRIMARY KEY);
                  CREATE TABLE pins (id TEXT PRIMARY KEY);
+                 CREATE TABLE sessions (
+                    agent TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    PRIMARY KEY (agent, id)
+                 );
                  CREATE TABLE session_overrides (
                     agent TEXT NOT NULL,
                     session_id TEXT NOT NULL,

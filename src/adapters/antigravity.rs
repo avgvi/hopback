@@ -313,6 +313,7 @@ impl Conversation {
             mtime,
             yolo: false,
             source_path: Some(source.to_string_lossy().to_string()),
+            created: None,
         }
     }
 }

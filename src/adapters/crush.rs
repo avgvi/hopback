@@ -221,6 +221,7 @@ fn load_from_conn(conn: &Connection, directory: &str, db_mtime: i64) -> Vec<Sess
             mtime: db_mtime,
             yolo: false,
             source_path: None,
+            created: None,
         });
     }
 
@@ -423,6 +424,7 @@ mod tests {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         };
         assert_eq!(
             a.resume_command(&s, false),

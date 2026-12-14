@@ -293,6 +293,7 @@ mod tests {
             mtime,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

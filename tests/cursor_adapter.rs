@@ -747,6 +747,7 @@ fn capabilities() {
         mtime: 0,
         yolo: false,
         source_path: None,
+        created: None,
     };
     assert!(adapter.fork_command(&session, None, None, false).is_none());
     assert_eq!(CursorAdapter::default().id(), AgentId::Cursor);

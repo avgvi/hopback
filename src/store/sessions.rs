@@ -9,7 +9,7 @@ use crate::config::AgentId;
 use crate::model::{Session, SessionKey};
 
 const SESSION_COLS: &str = "s.id, s.agent, COALESCE(o.title, s.title) AS title, \
-    s.directory, s.timestamp, s.content, s.message_count, s.mtime, s.yolo, s.source_path";
+    s.directory, s.timestamp, s.content, s.message_count, s.mtime, s.yolo, s.source_path, s.created";
 const VISIBLE_WHERE: &str = "COALESCE(o.hidden, 0) = 0";
 const HIDDEN_WHERE: &str = "COALESCE(o.hidden, 0) = 1";
 
@@ -67,19 +67,21 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         mtime: row.get("mtime")?,
         yolo: row.get::<_, i64>("yolo")? != 0,
         source_path: row.get("source_path")?,
+        created: row.get("created")?,
     })
 }
 
 pub(super) fn upsert_one(conn: &Connection, s: &Session) -> Result<()> {
     conn.execute(
         "INSERT INTO sessions
-            (agent, id, title, directory, timestamp, content, message_count, mtime, yolo, source_path)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            (agent, id, title, directory, timestamp, content, message_count, mtime, yolo,
+             source_path, created)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(agent, id) DO UPDATE SET
             title=excluded.title, directory=excluded.directory,
             timestamp=excluded.timestamp, content=excluded.content,
             message_count=excluded.message_count, mtime=excluded.mtime, yolo=excluded.yolo,
-            source_path=excluded.source_path",
+            source_path=excluded.source_path, created=excluded.created",
         params![
             s.agent.as_str(),
             s.id,
@@ -91,6 +93,7 @@ pub(super) fn upsert_one(conn: &Connection, s: &Session) -> Result<()> {
             s.mtime,
             s.yolo as i64,
             s.source_path,
+            s.created,
         ],
     )?;
 
@@ -295,6 +298,7 @@ mod tests {
             mtime,
             yolo: false,
             source_path: Some(format!("/tmp/{id}.jsonl")),
+            created: None,
         }
     }
 
@@ -381,6 +385,18 @@ mod tests {
                 .title,
             "v6"
         );
+    }
+
+    #[test]
+    fn the_start_time_is_stored_and_read_back() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut started = sess("a", AgentId::Goose, 500, 1);
+        started.created = Some(100);
+        s.upsert_sessions(&[started, sess("b", AgentId::Goose, 500, 1)])
+            .unwrap();
+        let get = |id: &str| s.get_session(&key(AgentId::Goose, id)).unwrap().unwrap();
+        assert_eq!(get("a").created, Some(100));
+        assert_eq!(get("b").created, None);
     }
 
     #[test]

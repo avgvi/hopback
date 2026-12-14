@@ -968,6 +968,7 @@ fn generated_session(
         // The fork starts with the permission mode the source session had.
         yolo,
         source_path: (!dry_run).then(|| path.to_string_lossy().to_string()),
+        created: None,
     }
 }
 
@@ -1433,6 +1434,7 @@ mod tests {
             mtime: 1,
             yolo: false,
             source_path: Some(source_path.to_string_lossy().to_string()),
+            created: None,
         };
         let codex_home = dir.path().join("codex");
         let result = translated_fork(

@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder or message that held them could change the window title or write to
   the clipboard when the list view or `--list` printed it. They are removed
   when a session is indexed and again where its text is printed.
+- Fork marks for Goose and OpenCode 1.x land on the fork again. Since 0.2.2 an
+  older session in the folder that got a message after the launch could take
+  the mark, and a fork that was used for more than ten minutes before the next
+  index was never marked. The fork is now matched by when it was started.
 
 ## [0.2.2] - 2026-12-13
 

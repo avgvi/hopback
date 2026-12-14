@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 pub const APP_DIR: &str = "hopback";
 pub const DB_FILE: &str = "hopback.db";

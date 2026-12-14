@@ -264,6 +264,7 @@ fn rebuild_reconstructs_from_files() {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         }])
         .unwrap();
     assert_eq!(store.session_count().unwrap(), 2);

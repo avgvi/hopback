@@ -385,6 +385,7 @@ fn session_from_document(
         mtime: mtime_ns,
         yolo: false,
         source_path: None,
+        created: None,
     })
 }
 

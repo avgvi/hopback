@@ -625,6 +625,7 @@ mod tests {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         };
         finalize(&mut s);
         assert_eq!(s.title, "port the parser");

@@ -199,6 +199,7 @@ fn build(id: &str, meta: Meta, transcript: Transcript, mtime_ns: i64) -> Option<
         mtime: mtime_ns,
         yolo: false,
         source_path: None,
+        created: None,
     })
 }
 

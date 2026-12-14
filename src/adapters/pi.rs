@@ -320,6 +320,7 @@ impl PiTranscript {
             mtime: mtime_ns,
             yolo: false,
             source_path: Some(path.to_string_lossy().to_string()),
+            created: None,
         })
     }
 }
