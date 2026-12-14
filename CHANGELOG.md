@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has been read, and an index that is cut short keeps them.
 - `--rebuild` and the re-index after an upgrade no longer empty the index
   first. A listing from another terminal showed no sessions while they ran.
+- Pi forks that were indexed before the upgrade are marked. Every session is
+  read again once after this upgrade.
 
 ## [0.2.2] - 2026-12-13
 

@@ -13,7 +13,10 @@ use crate::store::Store;
 /// Bumped whenever parsing changes in a way that should re-read sessions that
 /// are already indexed (new title rules, new fields). Pins, renames and hidden
 /// flags live in their own table and survive the rebuild.
-pub const INDEX_FORMAT: &str = "3";
+///
+/// 4: forks are marked from the parent a session's own file names, sessions
+/// carry their start time, and escape sequences are taken out of their text.
+pub const INDEX_FORMAT: &str = "4";
 const INDEX_FORMAT_KEY: &str = "index_format";
 
 type OnSession<'a> = &'a mut dyn FnMut(&Session);
