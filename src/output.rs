@@ -273,6 +273,7 @@ mod tests {
                 mtime: 0,
                 yolo,
                 source_path: Some("/files/x.jsonl".into()),
+                created: None,
             },
             original_title: format!("parsed {id}"),
             pinned: false,

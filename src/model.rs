@@ -43,6 +43,9 @@ pub struct Session {
     pub mtime: i64,
     pub yolo: bool,
     pub source_path: Option<String>,
+    /// When the session was started, for an agent whose `timestamp` is its
+    /// last activity. `None` where `timestamp` already is the start.
+    pub created: Option<i64>,
 }
 
 impl Session {

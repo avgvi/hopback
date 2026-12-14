@@ -118,8 +118,11 @@ impl Store {
     }
 
     /// Gives each native fork that was launched without a known id the
-    /// session it became: the first new session of that agent in that folder
-    /// within `PENDING_FORK_WINDOW_SECS` of the launch. A launch that is older
+    /// session it became: the first session of that agent in that folder
+    /// that was started within `PENDING_FORK_WINDOW_SECS` of the launch. The
+    /// start is `created` where the agent's `timestamp` is its last activity,
+    /// so an older session that is used again after the launch is not taken
+    /// for the fork, and a fork is found however long it has been used. A launch that is older
     /// than that and still has no session made none, and is forgotten, so it
     /// cannot be pinned on an unrelated session later.
     pub fn reconcile_fork_links(&self) -> Result<usize> {
@@ -154,7 +157,8 @@ impl Store {
                 .query_row(
                     "SELECT s.id FROM sessions s
                      WHERE s.agent = ?1 AND s.directory = ?2
-                       AND s.timestamp >= ?3 AND s.timestamp <= ?3 + ?5
+                       AND COALESCE(s.created, s.timestamp) >= ?3
+                       AND COALESCE(s.created, s.timestamp) <= ?3 + ?5
                        AND s.id != ?4
                        AND NOT EXISTS (
                            SELECT 1 FROM fork_links f
@@ -162,7 +166,7 @@ impl Store {
                              AND f.fork_session_id IS NOT NULL
                              AND f.fork_session_id = s.id
                        )
-                     ORDER BY s.timestamp, s.id
+                     ORDER BY COALESCE(s.created, s.timestamp), s.id
                      LIMIT 1",
                     params![agent, dir, created, parent, PENDING_FORK_WINDOW_SECS],
                     |r| r.get::<_, String>(0),
@@ -229,6 +233,7 @@ mod tests {
             mtime: ts,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 
@@ -269,6 +274,66 @@ mod tests {
             .unwrap();
         assert_eq!(s.reconcile_fork_links_at(100 + 30).unwrap(), 0);
         assert_eq!(s.list_fork_links().unwrap()[0].fork_session_id, None);
+    }
+
+    fn sess_started(id: &str, dir: &str, started: i64, last_used: i64) -> crate::model::Session {
+        crate::model::Session {
+            created: Some(started),
+            ..sess(id, AgentId::Goose, dir, last_used)
+        }
+    }
+
+    #[test]
+    fn an_older_session_used_after_the_launch_does_not_take_the_fork_mark() {
+        let mut s = Store::open_in_memory().unwrap();
+        let launched = 1_000;
+        s.insert_fork_link(&native_link(
+            AgentId::Goose,
+            "parent",
+            None,
+            "/work",
+            launched,
+        ))
+        .unwrap();
+        s.upsert_sessions(&[
+            sess_started("parent", "/work", 10, 500),
+            // Started long before the launch, and given a message just after it.
+            sess_started("older", "/work", 20, launched + 5),
+            sess_started("fork", "/work", launched + 2, launched + 60),
+        ])
+        .unwrap();
+
+        assert_eq!(s.reconcile_fork_links_at(launched + 90).unwrap(), 1);
+        assert_eq!(
+            s.list_fork_links().unwrap()[0].fork_session_id.as_deref(),
+            Some("fork")
+        );
+    }
+
+    #[test]
+    fn a_fork_used_for_longer_than_the_window_is_still_marked() {
+        let mut s = Store::open_in_memory().unwrap();
+        let launched = 1_000;
+        s.insert_fork_link(&native_link(
+            AgentId::Goose,
+            "parent",
+            None,
+            "/work",
+            launched,
+        ))
+        .unwrap();
+        let last_used = launched + PENDING_FORK_WINDOW_SECS * 3;
+        s.upsert_sessions(&[
+            sess_started("parent", "/work", 10, 500),
+            sess_started("fork", "/work", launched + 2, last_used),
+        ])
+        .unwrap();
+
+        assert_eq!(s.reconcile_fork_links_at(last_used + 5).unwrap(), 1);
+        assert_eq!(
+            s.list_fork_links().unwrap()[0].fork_session_id.as_deref(),
+            Some("fork")
+        );
     }
 
     #[test]

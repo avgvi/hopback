@@ -154,7 +154,7 @@ pub fn render(stats: &Stats, now_secs: i64, home: &str) -> String {
     if !stats.top_dirs.is_empty() {
         let _ = writeln!(out, "\ntop directories:");
         for d in &stats.top_dirs {
-            let shown = collapse_home(&d.directory, home);
+            let shown = collapse_home(&crate::printable::printable(&d.directory), home);
             let _ = writeln!(out, "  {:>4}  {}", d.sessions, shown);
         }
     }
@@ -195,6 +195,7 @@ mod tests {
             mtime: ts,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

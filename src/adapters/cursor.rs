@@ -561,6 +561,7 @@ pub fn parse_store(path: &Path) -> Result<Option<Session>> {
         mtime,
         yolo: false,
         source_path: Some(path.to_string_lossy().to_string()),
+        created: None,
     }))
 }
 

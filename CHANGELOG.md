@@ -14,6 +14,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fork made in Pi itself is marked as a fork. Pi writes the parent into the
   fork's file, and hopback reads it from there.
 
+### Fixed
+
+- Enter opens the top row of the list. The highlight stayed on the session it
+  was on before: right after start, when the refresh found a newer session,
+  Enter resumed the previous one, and after a search it opened the old row if
+  that still matched. The highlight now follows its session only once it has
+  been moved off the top row, and hiding a session leaves it where it was
+  instead of sending it to the top.
+- A Claude Code session whose prompts are all 10 characters or shorter, such
+  as "fix tests", is listed. It was left out of the index.
+- Copilot Chat sessions that newer VS Code versions store as `.jsonl` files
+  are found, and on Linux the adapter looks in `~/.config/Code/User`. Only
+  `.json` files in the macOS folder were read.
+- Escape sequences in a session's text no longer reach the terminal. A title,
+  folder or message that held them could change the window title or write to
+  the clipboard when the list view or `--list` printed it. They are removed
+  when a session is indexed and again where its text is printed.
+- Fork marks for Goose and OpenCode 1.x land on the fork again. Since 0.2.2 an
+  older session in the folder that got a message after the launch could take
+  the mark, and a fork that was used for more than ten minutes before the next
+  index was never marked. The fork is now matched by when it was started.
+- A first index and `--rebuild` are several times faster on a large history.
+  Storing a session read the whole search table to find its old row, so the
+  time grew with the square of the number of sessions.
+- Leaving the list view no longer waits for the background index. Quitting or
+  pressing Enter during a long first index left the terminal blank until the
+  index was done. Each agent's sessions are now stored as soon as that agent
+  has been read, and an index that is cut short keeps them.
+- `--rebuild` and the re-index after an upgrade no longer empty the index
+  first. A listing from another terminal showed no sessions while they ran.
+- Pi forks that were indexed before the upgrade are marked. Every session is
+  read again once after this upgrade.
+- Several hopbacks that start at the same moment with no index yet all start.
+  Some stopped with "table sessions already exists".
+
 ## [0.2.2] - 2026-12-13
 
 ### Fixed

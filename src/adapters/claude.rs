@@ -120,6 +120,8 @@ pub fn parse_jsonl_with_titles(
     let mut custom_title = String::new();
     let mut ai_title = String::new();
     let mut first_user_message = String::new();
+    // The first prompt of any length, for a session that has no longer one.
+    let mut first_short_prompt = String::new();
     let mut directory = String::new();
     let mut messages: Vec<String> = Vec::new();
     let mut turn_count: u32 = 0;
@@ -186,8 +188,13 @@ pub fn parse_jsonl_with_titles(
                     let is_command = s.starts_with("<command") || s.starts_with("<local-command");
                     if !is_meta && !is_command {
                         messages.push(format!("{USER_PREFIX}{s}"));
+                        // A longer prompt says more about the session than
+                        // "hi" or "continue", so it is preferred for the title.
                         if first_user_message.is_empty() && s.chars().count() > 10 {
                             first_user_message = s.clone();
+                        }
+                        if first_short_prompt.is_empty() && !s.trim().is_empty() {
+                            first_short_prompt = s.clone();
                         }
                     }
                 }
@@ -240,6 +247,9 @@ pub fn parse_jsonl_with_titles(
         }
     }
 
+    if first_user_message.is_empty() {
+        first_user_message = first_short_prompt;
+    }
     if first_user_message.is_empty() || messages.is_empty() {
         return None;
     }
@@ -265,6 +275,7 @@ pub fn parse_jsonl_with_titles(
         mtime: mtime_ns,
         yolo: permission_mode == "bypassPermissions",
         source_path: None,
+        created: None,
     })
 }
 
@@ -457,6 +468,24 @@ mod tests {
     fn no_user_message_returns_none() {
         let only_assistant = r#"{"type":"assistant","message":{"content":"hi there"}}"#;
         assert!(parse_jsonl(only_assistant.as_bytes(), "x", 0, "").is_none());
+    }
+
+    #[test]
+    fn a_session_with_only_short_prompts_is_indexed() {
+        for prompt in ["fix tests", "修复登录页面的错误", "hi"] {
+            let f = format!(
+                "{{\"type\":\"user\",\"cwd\":\"/w\",\"message\":{{\"content\":\"{prompt}\"}}}}\n{{\"type\":\"assistant\",\"message\":{{\"content\":\"done\"}}}}"
+            );
+            let s = parse_jsonl(f.as_bytes(), "x", 0, "").unwrap();
+            assert_eq!(s.title, prompt);
+            assert_eq!(s.message_count, 2);
+        }
+    }
+
+    #[test]
+    fn a_session_with_only_commands_is_still_skipped() {
+        let f = "{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/clear</command-name>\"}}\n{\"type\":\"assistant\",\"message\":{\"content\":\"ok\"}}";
+        assert!(parse_jsonl(f.as_bytes(), "x", 0, "").is_none());
     }
 
     #[test]

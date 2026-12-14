@@ -247,6 +247,7 @@ fn a_new_index_format_rereads_sessions_and_keeps_pins() {
             mtime: mtime_nanos(&path).unwrap(),
             yolo: false,
             source_path: None,
+            created: None,
         }])
         .unwrap();
     store.set_pinned(&key, true).unwrap();

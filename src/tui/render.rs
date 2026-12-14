@@ -13,6 +13,7 @@ use super::keys::{self, MenuAction};
 use super::layout::{self, AppLayout};
 use super::theme::{agent_color, THEME};
 use crate::config::{AgentId, Rgb};
+use crate::printable::printable;
 use crate::query::{self, Keyword};
 use crate::search::{self, SearchResult};
 
@@ -713,7 +714,7 @@ fn result_row<'a>(
     }
     // Cut long titles with an ellipsis instead of letting the cell clip them.
     let marks = title.len() * 2;
-    let shown = format::truncate_end(&s.title, title_w.saturating_sub(marks).max(1));
+    let shown = format::truncate_end(&printable(&s.title), title_w.saturating_sub(marks).max(1));
     title.extend(
         highlight(&shown, query)
             .spans
@@ -744,7 +745,7 @@ fn result_row<'a>(
     let mut cells = vec![badge_cell, title_cell];
     if dir_w > 0 {
         let dir = format::truncate_left(
-            &format::format_directory(&s.directory, home),
+            &printable(&format::format_directory(&s.directory, home)),
             dir_w as usize,
         );
         cells.push(Cell::from(Span::styled(
@@ -892,6 +893,13 @@ fn preview_lines<'a>(r: &'a SearchResult, query: &str, home: &str) -> Vec<Line<'
     let mut role = Role::Other;
     for raw in snippet.lines() {
         lines.push(preview_line(raw, query, s.agent, &mut role));
+    }
+    // Sessions indexed by an older hopback, and folder names, can still hold
+    // escape sequences. None may reach the terminal.
+    for span in lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
+        if let std::borrow::Cow::Owned(clean) = printable(&span.content) {
+            span.content = clean.into();
+        }
     }
     lines
 }
@@ -1068,6 +1076,7 @@ mod tests {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 
@@ -1358,6 +1367,30 @@ mod tests {
         assert!(column(find(&rows, "» fix the auth middleware"), "» fix") >= preview_x);
         assert!(find(&rows, "● Working on it.").contains('●'));
         assert!(find(&rows, "» and add tests").contains('»'));
+    }
+
+    #[test]
+    fn escape_sequences_in_a_session_do_not_reach_the_screen() {
+        let mut dirty = sess(
+            "x",
+            AgentId::Claude,
+            "\u{1b}]0;PWNED\u{07}fix the \u{1b}[31mlogin\u{1b}[0m page",
+            "/work/\u{1b}]52;c;aGVsbG8=\u{07}app",
+            120,
+        );
+        dirty.content =
+            "» show the log\u{07}\n\n  \u{1b}[1mdone\u{1b}[0m\u{1b}]0;title\u{1b}\\ ok".into();
+        let app = App::for_test(vec![dirty], "", Filters::default());
+        let rows = screen(&app, 160, 30);
+        let all = rows.join("\n");
+        assert!(
+            !all.chars().any(|c| c.is_control() && c != '\n'),
+            "a control character was drawn"
+        );
+        assert!(all.contains("fix the login page"), "{all}");
+        assert!(all.contains("/work/app"));
+        assert!(all.contains("● done ok"));
+        assert!(!all.contains("PWNED") && !all.contains("aGVsbG8="));
     }
 
     #[test]

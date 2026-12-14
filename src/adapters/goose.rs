@@ -203,6 +203,7 @@ struct Row {
     description: String,
     directory: String,
     timestamp: i64,
+    created: Option<i64>,
 }
 
 /// `None` means the database could not be read at all, which is different
@@ -258,8 +259,10 @@ fn read_from_conn(conn: &Connection, db_mtime: i64) -> Option<Vec<Session>> {
             if !matches!(row.get_ref(7).ok()?, ValueRef::Null) {
                 continue;
             }
+            // The time shown is the last activity; the start is kept apart.
+            let created = timestamp_secs(row.get_ref(5).ok()?);
             let timestamp = timestamp_secs(row.get_ref(4).ok()?)
-                .or_else(|| timestamp_secs(row.get_ref(5).ok()?))
+                .or(created)
                 .unwrap_or(db_mtime / 1_000_000_000);
             rows.push(Row {
                 id,
@@ -267,6 +270,7 @@ fn read_from_conn(conn: &Connection, db_mtime: i64) -> Option<Vec<Session>> {
                 description: text_of(row.get_ref(2).ok()?),
                 directory: text_of(row.get_ref(3).ok()?),
                 timestamp,
+                created,
             });
         }
     }
@@ -339,6 +343,7 @@ fn read_from_conn(conn: &Connection, db_mtime: i64) -> Option<Vec<Session>> {
             mtime: db_mtime,
             yolo: false,
             source_path: None,
+            created: row.created,
         });
     }
 

@@ -122,6 +122,7 @@ mod tests {
             mtime: 1,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

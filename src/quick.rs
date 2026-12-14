@@ -137,6 +137,7 @@ mod tests {
             mtime: mtime_secs * 1_000_000_000,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

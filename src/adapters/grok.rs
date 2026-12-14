@@ -400,6 +400,7 @@ pub fn parse_session(
         mtime: mtime_ns,
         yolo: false,
         source_path: None,
+        created: None,
     })
 }
 

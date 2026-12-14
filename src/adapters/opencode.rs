@@ -445,12 +445,14 @@ fn build_session(row: SessionRow, messages: &[(Role, String)], db_mtime: i64) ->
         agent: AgentId::OpenCode,
         title,
         directory: row.directory,
+        // The time shown is the last activity; the start is kept apart.
         timestamp: ms_to_secs(row.time_created.max(row.time_updated)),
         content: join_content(&rendered),
         message_count: rendered.len() as u32,
         mtime: db_mtime,
         yolo: false,
         source_path: None,
+        created: (row.time_created > 0).then(|| ms_to_secs(row.time_created)),
     })
 }
 
@@ -782,6 +784,7 @@ mod tests {
             mtime: 7,
             yolo: false,
             source_path: Some("/data/opencode.db".into()),
+            created: None,
         }
     }
 

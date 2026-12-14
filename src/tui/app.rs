@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, Stdout};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -64,6 +65,9 @@ const DEBOUNCE: Duration = Duration::from_millis(50);
 
 const TICK: Duration = Duration::from_millis(16);
 
+/// How long closing the list waits for a refresh that is still running.
+const EXIT_GRACE: Duration = Duration::from_millis(200);
+
 /// Two clicks on the same row within this time are a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -88,6 +92,14 @@ pub(super) struct App {
     permission_policy: Option<PermissionPolicy>,
 
     selected: usize,
+
+    /// The search the list was last ranked for. A different search moves the
+    /// highlight to its best match.
+    ranked_query: Option<String>,
+
+    /// Set by an action on the highlighted session (pin, rename), so the
+    /// next ranking keeps the highlight on it even from the top row.
+    follow_selected: bool,
 
     show_preview: bool,
 
@@ -207,6 +219,8 @@ impl App {
             yolo,
             permission_policy: None,
             selected: 0,
+            ranked_query: None,
+            follow_selected: false,
             show_preview: true,
             preview_scroll: 0,
             indexing: true,
@@ -377,6 +391,7 @@ impl App {
         } else {
             "unpinned".into()
         });
+        self.follow_selected = true;
         self.request_rerank();
     }
 
@@ -422,6 +437,7 @@ impl App {
         } else {
             "title restored".into()
         });
+        self.follow_selected = true;
         self.request_rerank();
     }
 
@@ -462,11 +478,19 @@ impl App {
     /// suggestion shown after the cursor, so the list already shows what Tab
     /// would give instead of going empty on a half-typed agent name.
     fn parse_live(&self) -> crate::query::ParsedQuery {
-        let effective = match self.completion() {
+        self.parse(&self.effective_query())
+    }
+
+    /// The search text with the suggestion shown after the cursor added.
+    fn effective_query(&self) -> String {
+        match self.completion() {
             Some(rest) => format!("{}{rest}", self.query),
             None => self.query.clone(),
-        };
-        let mut pq = crate::query::parse_query(&effective, super::format::now_unix_secs());
+        }
+    }
+
+    fn parse(&self, effective: &str) -> crate::query::ParsedQuery {
+        let mut pq = crate::query::parse_query(effective, super::format::now_unix_secs());
         if let Some(d) = &self.dir_filter {
             pq.filters.merge_dir_include(d.clone());
         }
@@ -598,7 +622,8 @@ impl App {
 
         let empty_fts = HashMap::new();
 
-        let pq = self.parse_live();
+        let effective = self.effective_query();
+        let pq = self.parse(&effective);
         // Pinned sessions go first whatever their age or score, so with pins
         // the list is cut to its length only after they have moved up.
         let limit = if self.pinned.is_empty() {
@@ -615,10 +640,24 @@ impl App {
             self.results.truncate(search::DEFAULT_LIMIT);
         }
 
-        self.selected = prev_key
-            .as_ref()
-            .and_then(|key| self.results.iter().position(|r| r.session.key() == *key))
-            .unwrap_or(0);
+        // The highlight follows its session only when the search is the same
+        // and the highlight was moved off the top row, or an action was just
+        // taken on it. A new search, and a refresh that finds a newer session
+        // while the top row is highlighted, both leave it on the top row, so
+        // Enter opens what the list shows first.
+        let same_search = self.ranked_query.as_deref() == Some(effective.as_str());
+        let follow = same_search && (self.selected > 0 || self.follow_selected);
+        self.ranked_query = Some(effective);
+        self.follow_selected = false;
+        self.selected = if follow {
+            prev_key
+                .as_ref()
+                .and_then(|key| self.results.iter().position(|r| r.session.key() == *key))
+                // Its session is gone (hidden or deleted): stay where it was.
+                .unwrap_or(self.selected)
+        } else {
+            0
+        };
         self.clamp_selection();
         if self.results.get(self.selected).map(|r| r.session.key()) != prev_key {
             self.preview_scroll = 0;
@@ -805,10 +844,17 @@ pub fn run(
     filters: Filters,
     yolo: bool,
     store: Option<crate::store::Store>,
-    index_spawn: impl FnOnce(mpsc::Sender<BgEvent>) + Send + 'static,
+    index_spawn: impl FnOnce(mpsc::Sender<BgEvent>, &AtomicBool) + Send + 'static,
 ) -> Result<Outcome> {
     let (tx, rx) = mpsc::channel::<BgEvent>();
-    let bg = std::thread::spawn(move || index_spawn(tx));
+    // Set when the list closes, so the refresh writes nothing more.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let refresh_stop = Arc::clone(&stop);
+    std::thread::spawn(move || {
+        index_spawn(tx, &refresh_stop);
+        let _ = done_tx.send(());
+    });
 
     let mut terminal = setup_terminal()?;
     let mut app = App::new(initial, initial_query, filters, yolo);
@@ -817,7 +863,12 @@ pub fn run(
     }
     let outcome = event_loop(&mut terminal, &mut app, &rx);
     restore_terminal(&mut terminal)?;
-    let _ = bg.join();
+    // A refresh that is nearly done gets a moment to finish. A longer one is
+    // told to stop instead of holding up the agent or the shell prompt: what
+    // it has stored stays, and the next start reads the rest.
+    if done_rx.recv_timeout(EXIT_GRACE).is_err() {
+        stop.store(true, Ordering::Relaxed);
+    }
     outcome
 }
 
@@ -1319,6 +1370,7 @@ mod tests {
             mtime: ts,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 
@@ -1410,6 +1462,84 @@ mod tests {
         app.rerank();
         assert_eq!(app.results.len(), 1);
         assert_eq!(app.results[0].session.id, "a");
+    }
+
+    fn selected_id(app: &App) -> String {
+        app.selected_session().unwrap().id.clone()
+    }
+
+    #[test]
+    fn a_newer_session_found_by_the_refresh_takes_the_highlight_on_the_top_row() {
+        let mut app = app_with(vec![sess("old", "alpha", 10), sess("mid", "beta", 20)]);
+        app.rerank();
+        assert_eq!(selected_id(&app), "mid");
+        app.ingest(sess("new", "gamma", 30));
+        app.rerank();
+        assert_eq!(app.selected, 0);
+        assert_eq!(selected_id(&app), "new", "Enter opens the top row");
+    }
+
+    #[test]
+    fn a_highlight_moved_off_the_top_row_follows_its_session_through_a_refresh() {
+        let mut app = app_with(vec![sess("old", "alpha", 10), sess("mid", "beta", 20)]);
+        app.rerank();
+        app.move_selection(1);
+        assert_eq!(selected_id(&app), "old");
+        app.ingest(sess("new", "gamma", 30));
+        app.rerank();
+        assert_eq!(selected_id(&app), "old");
+        assert_eq!(app.selected, 2);
+    }
+
+    #[test]
+    fn a_new_search_moves_the_highlight_to_its_best_match() {
+        let mut app = app_with(vec![
+            sess("a", "notes on auth and other things", 10),
+            sess("b", "auth", 20),
+            sess("c", "database schema", 30),
+        ]);
+        app.rerank();
+        app.move_selection(2);
+        assert_eq!(selected_id(&app), "a");
+        app.query = "auth".into();
+        app.rerank();
+        assert_eq!(
+            app.selected, 0,
+            "the old row still matches but is not the best match"
+        );
+        assert_eq!(app.results.len(), 2);
+    }
+
+    #[test]
+    fn an_action_on_the_top_row_keeps_the_highlight_on_its_session() {
+        let mut app = app_with(vec![
+            sess("a", "alpha", 10),
+            sess("b", "beta", 20),
+            sess("c", "gamma", 30),
+        ]);
+        app.pinned.insert(key(AgentId::Claude, "b"));
+        app.rerank();
+        assert_eq!(selected_id(&app), "b", "the pin is the top row");
+        app.toggle_pin();
+        app.rerank();
+        assert_eq!(selected_id(&app), "b", "unpinned, it moved down a row");
+        assert_eq!(app.selected, 1);
+    }
+
+    #[test]
+    fn hiding_the_highlighted_session_leaves_the_highlight_in_place() {
+        let mut app = app_with(vec![
+            sess("a", "alpha", 10),
+            sess("b", "beta", 20),
+            sess("c", "gamma", 30),
+        ]);
+        app.rerank();
+        app.move_selection(1);
+        assert_eq!(selected_id(&app), "b");
+        app.remove_ids(AgentId::Claude, &["b".to_string()]);
+        app.rerank();
+        assert_eq!(app.selected, 1);
+        assert_eq!(selected_id(&app), "a");
     }
 
     #[test]

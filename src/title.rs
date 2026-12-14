@@ -6,6 +6,7 @@
 //! strips that and falls back to the first line a person would recognise.
 
 use crate::model::{truncate_title, Session, ASSISTANT_PREFIX, USER_PREFIX};
+use crate::printable::printable;
 
 /// Longest title stored in the index, in characters.
 pub const TITLE_MAX: usize = 80;
@@ -369,7 +370,12 @@ pub fn derive_title(candidate: &str, content: &str) -> String {
 /// Replaces a freshly parsed session's title with its cleaned form. Called
 /// once per session by the indexer, for every adapter.
 pub fn finalize(session: &mut Session) {
-    session.title = derive_title(&session.title, &session.content);
+    // Escape sequences and control characters that an agent or a tool wrote
+    // into the session are not text, and must not reach the terminal.
+    if let std::borrow::Cow::Owned(clean) = printable(&session.content) {
+        session.content = clean;
+    }
+    session.title = derive_title(&printable(&session.title), &session.content);
 }
 
 #[cfg(test)]
@@ -619,6 +625,7 @@ mod tests {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         };
         finalize(&mut s);
         assert_eq!(s.title, "port the parser");

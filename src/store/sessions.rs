@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::Store;
 use crate::adapters::KnownSessions;
@@ -9,7 +9,7 @@ use crate::config::AgentId;
 use crate::model::{Session, SessionKey};
 
 const SESSION_COLS: &str = "s.id, s.agent, COALESCE(o.title, s.title) AS title, \
-    s.directory, s.timestamp, s.content, s.message_count, s.mtime, s.yolo, s.source_path";
+    s.directory, s.timestamp, s.content, s.message_count, s.mtime, s.yolo, s.source_path, s.created";
 const VISIBLE_WHERE: &str = "COALESCE(o.hidden, 0) = 0";
 const HIDDEN_WHERE: &str = "COALESCE(o.hidden, 0) = 1";
 
@@ -67,19 +67,41 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         mtime: row.get("mtime")?,
         yolo: row.get::<_, i64>("yolo")? != 0,
         source_path: row.get("source_path")?,
+        created: row.get("created")?,
     })
 }
 
 pub(super) fn upsert_one(conn: &Connection, s: &Session) -> Result<()> {
+    // The session's row in the search table, when it has one. `None` for a
+    // session that is new to the index, which has no search row to replace.
+    let old_fts: Option<Option<i64>> = conn
+        .query_row(
+            "SELECT fts_rowid FROM sessions WHERE agent = ?1 AND id = ?2",
+            params![s.agent.as_str(), s.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(old) = old_fts {
+        delete_fts_row(conn, s.agent, &s.id, old)?;
+    }
+
+    conn.execute(
+        "INSERT INTO sessions_fts (title, content, agent, id) VALUES (?1, ?2, ?3, ?4)",
+        params![s.title, s.content, s.agent.as_str(), s.id],
+    )?;
+    let fts_rowid = conn.last_insert_rowid();
+
     conn.execute(
         "INSERT INTO sessions
-            (agent, id, title, directory, timestamp, content, message_count, mtime, yolo, source_path)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            (agent, id, title, directory, timestamp, content, message_count, mtime, yolo,
+             source_path, created, fts_rowid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(agent, id) DO UPDATE SET
             title=excluded.title, directory=excluded.directory,
             timestamp=excluded.timestamp, content=excluded.content,
             message_count=excluded.message_count, mtime=excluded.mtime, yolo=excluded.yolo,
-            source_path=excluded.source_path",
+            source_path=excluded.source_path, created=excluded.created,
+            fts_rowid=excluded.fts_rowid",
         params![
             s.agent.as_str(),
             s.id,
@@ -91,28 +113,63 @@ pub(super) fn upsert_one(conn: &Connection, s: &Session) -> Result<()> {
             s.mtime,
             s.yolo as i64,
             s.source_path,
+            s.created,
+            fts_rowid,
         ],
     )?;
+    Ok(())
+}
 
+/// Removes a session's row from the search table. The row is found by the
+/// number stored with the session. Looking it up by agent and id reads the
+/// whole table, because the search table has no index on them, so that is
+/// kept for a session whose number is missing or no longer its own: one that
+/// an older hopback wrote.
+fn delete_fts_row(conn: &Connection, agent: AgentId, id: &str, rowid: Option<i64>) -> Result<()> {
+    if let Some(rowid) = rowid {
+        let removed = conn.execute(
+            "DELETE FROM sessions_fts WHERE rowid = ?1 AND agent = ?2 AND id = ?3",
+            params![rowid, agent.as_str(), id],
+        )?;
+        if removed > 0 {
+            return Ok(());
+        }
+    }
     conn.execute(
         "DELETE FROM sessions_fts WHERE agent = ?1 AND id = ?2",
-        params![s.agent.as_str(), s.id],
-    )?;
-    conn.execute(
-        "INSERT INTO sessions_fts (title, content, agent, id) VALUES (?1, ?2, ?3, ?4)",
-        params![s.title, s.content, s.agent.as_str(), s.id],
+        params![agent.as_str(), id],
     )?;
     Ok(())
 }
 
 pub(super) fn delete_one(conn: &Connection, agent: AgentId, id: &str) -> Result<()> {
+    let old_fts: Option<Option<i64>> = conn
+        .query_row(
+            "SELECT fts_rowid FROM sessions WHERE agent = ?1 AND id = ?2",
+            params![agent.as_str(), id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old) = old_fts else {
+        return Ok(());
+    };
+    delete_fts_row(conn, agent, id, old)?;
     conn.execute(
         "DELETE FROM sessions WHERE agent = ?1 AND id = ?2",
         params![agent.as_str(), id],
     )?;
+    Ok(())
+}
+
+/// Removes every session of one agent, and their rows in the search table.
+pub(super) fn delete_agent(conn: &Connection, agent: AgentId) -> Result<()> {
     conn.execute(
-        "DELETE FROM sessions_fts WHERE agent = ?1 AND id = ?2",
-        params![agent.as_str(), id],
+        "DELETE FROM sessions_fts WHERE agent = ?1",
+        params![agent.as_str()],
+    )?;
+    conn.execute(
+        "DELETE FROM sessions WHERE agent = ?1",
+        params![agent.as_str()],
     )?;
     Ok(())
 }
@@ -148,6 +205,35 @@ impl Store {
         }
         for s in upserts {
             upsert_one(&tx, s)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The ids of one agent's indexed sessions.
+    pub fn session_ids(&self, agent: AgentId) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM sessions WHERE agent = ?1")?;
+        let rows = stmt.query_map(params![agent.as_str()], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Removes the sessions of every agent that is not in `agents`: after a
+    /// rebuild, those are agents whose files are no longer there.
+    pub fn retain_agents(&mut self, agents: &[AgentId]) -> Result<()> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT agent FROM sessions")?;
+        let stored: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+        let tx = self.conn.transaction()?;
+        for name in stored {
+            if agents.iter().any(|agent| agent.as_str() == name) {
+                continue;
+            }
+            tx.execute("DELETE FROM sessions_fts WHERE agent = ?1", params![name])?;
+            tx.execute("DELETE FROM sessions WHERE agent = ?1", params![name])?;
         }
         tx.commit()?;
         Ok(())
@@ -295,6 +381,7 @@ mod tests {
             mtime,
             yolo: false,
             source_path: Some(format!("/tmp/{id}.jsonl")),
+            created: None,
         }
     }
 
@@ -381,6 +468,72 @@ mod tests {
                 .title,
             "v6"
         );
+    }
+
+    fn fts_rows(s: &Store, id: &str) -> Vec<String> {
+        let mut stmt = s
+            .conn
+            .prepare("SELECT title FROM sessions_fts WHERE id = ?1 ORDER BY rowid")
+            .unwrap();
+        let rows = stmt.query_map([id], |r| r.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<Vec<String>>>().unwrap()
+    }
+
+    #[test]
+    fn a_session_written_by_an_older_hopback_gets_one_search_row() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.upsert_sessions(&[sess("a", AgentId::Claude, 1, 1)])
+            .unwrap();
+        // An older hopback stored no row number with the session.
+        s.conn
+            .execute("UPDATE sessions SET fts_rowid = NULL", [])
+            .unwrap();
+
+        let mut updated = sess("a", AgentId::Claude, 2, 2);
+        updated.title = "second".into();
+        s.upsert_sessions(&[updated]).unwrap();
+        assert_eq!(fts_rows(&s, "a"), vec!["second"]);
+    }
+
+    #[test]
+    fn a_stale_search_row_number_never_removes_another_sessions_row() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.upsert_sessions(&[
+            sess("a", AgentId::Claude, 1, 1),
+            sess("b", AgentId::Claude, 1, 1),
+        ])
+        .unwrap();
+        // The number stored with `a` now points at the row of `b`.
+        s.conn
+            .execute(
+                "UPDATE sessions SET fts_rowid =
+                    (SELECT fts_rowid FROM sessions WHERE id = 'b')
+                 WHERE id = 'a'",
+                [],
+            )
+            .unwrap();
+
+        let mut updated = sess("a", AgentId::Claude, 2, 2);
+        updated.title = "second".into();
+        s.upsert_sessions(&[updated]).unwrap();
+        assert_eq!(fts_rows(&s, "a"), vec!["second"]);
+        assert_eq!(fts_rows(&s, "b").len(), 1);
+
+        s.delete_sessions(AgentId::Claude, &["a".into()]).unwrap();
+        assert!(fts_rows(&s, "a").is_empty());
+        assert_eq!(fts_rows(&s, "b").len(), 1);
+    }
+
+    #[test]
+    fn the_start_time_is_stored_and_read_back() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut started = sess("a", AgentId::Goose, 500, 1);
+        started.created = Some(100);
+        s.upsert_sessions(&[started, sess("b", AgentId::Goose, 500, 1)])
+            .unwrap();
+        let get = |id: &str| s.get_session(&key(AgentId::Goose, id)).unwrap().unwrap();
+        assert_eq!(get("a").created, Some(100));
+        assert_eq!(get("b").created, None);
     }
 
     #[test]

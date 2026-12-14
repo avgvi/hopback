@@ -365,6 +365,7 @@ mod tests {
             mtime: ts,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 
@@ -501,6 +502,7 @@ mod tests {
             mtime: ts,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

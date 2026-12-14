@@ -150,6 +150,7 @@ pub fn parse_session(
         mtime: mtime_ns,
         yolo,
         source_path: None,
+        created: None,
     })
 }
 

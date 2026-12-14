@@ -8,6 +8,7 @@ pub mod index;
 pub mod launcher;
 pub mod model;
 pub mod output;
+pub mod printable;
 pub mod query;
 pub mod quick;
 pub mod search;

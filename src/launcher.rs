@@ -178,6 +178,7 @@ mod tests {
             mtime: 0,
             yolo: false,
             source_path: None,
+            created: None,
         }
     }
 

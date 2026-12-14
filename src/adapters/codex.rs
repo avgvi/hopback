@@ -361,6 +361,7 @@ pub fn parse_jsonl(
         mtime: mtime_ns,
         yolo,
         source_path: None,
+        created: None,
     })
 }
 

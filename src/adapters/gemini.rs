@@ -583,6 +583,7 @@ fn build_session(conversation: Conversation, directory: String, mtime_ns: i64) -
         mtime: mtime_ns,
         yolo: false,
         source_path: None,
+        created: None,
     })
 }
 
