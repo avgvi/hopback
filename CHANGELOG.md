@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pi forks that were indexed before the upgrade are marked. Every session is
   read again once after this upgrade.
 - Several hopbacks that start at the same moment with no index yet all start.
-  Some stopped with "table sessions already exists".
+  Some stopped with "table sessions already exists" or "database is locked".
 
 ## [0.2.2] - 2026-12-13
 

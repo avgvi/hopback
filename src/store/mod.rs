@@ -275,6 +275,9 @@ const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+/// How long a connection waits for another one's lock.
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -287,10 +290,29 @@ impl Store {
         let conn = Connection::open(path)
             .with_context(|| format!("opening store at {}", path.display()))?;
         Self::configure_connection(&conn)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::enable_wal(&conn)?;
         let mut store = Store { conn };
         store.migrate(MIGRATIONS, SCHEMA_VERSION)?;
         Ok(store)
+    }
+
+    /// Switches the file to WAL. On a new file this needs the write lock, and
+    /// when two connections ask for it together SQLite answers "locked" to
+    /// one of them at once instead of waiting, so the wait is done here.
+    fn enable_wal(conn: &Connection) -> Result<()> {
+        let deadline = std::time::Instant::now() + BUSY_WAIT;
+        loop {
+            match conn.pragma_update(None, "journal_mode", "WAL") {
+                Ok(()) => return Ok(()),
+                Err(rusqlite::Error::SqliteFailure(e, _))
+                    if e.code == rusqlite::ErrorCode::DatabaseBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 
     pub fn open_in_memory() -> Result<Store> {
@@ -302,7 +324,7 @@ impl Store {
     }
 
     fn configure_connection(conn: &Connection) -> Result<()> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_WAIT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(())
     }
@@ -369,16 +391,22 @@ mod tests {
 
     #[test]
     fn stores_opened_at_the_same_moment_all_succeed() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("hopback.db");
-        let handles: Vec<_> = (0..8)
-            .map(|_| {
-                let path = path.clone();
-                std::thread::spawn(move || Store::open(&path).map(|s| s.schema_version().unwrap()))
-            })
-            .collect();
-        for handle in handles {
-            assert_eq!(handle.join().unwrap().unwrap(), SCHEMA_VERSION);
+        // One round rarely hits the moment two connections switch a new file
+        // to WAL together, so a new file is opened many times over.
+        for _ in 0..20 {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("hopback.db");
+            let handles: Vec<_> = (0..16)
+                .map(|_| {
+                    let path = path.clone();
+                    std::thread::spawn(move || {
+                        Store::open(&path).map(|s| s.schema_version().unwrap())
+                    })
+                })
+                .collect();
+            for handle in handles {
+                assert_eq!(handle.join().unwrap().unwrap(), SCHEMA_VERSION);
+            }
         }
     }
 
